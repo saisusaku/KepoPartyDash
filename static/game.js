@@ -53,6 +53,8 @@ const dashFill = document.getElementById('dash-fill');
 const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 
+const MIN_ONLINE_PLAYERS_CLIENT = 2;
+
 // ============================================================================
 // SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + AUTO PAUSE SAAT PINDAH TAB
 // ============================================================================
@@ -71,14 +73,12 @@ bgmPlayer.muted = false;
 bgmPlayer.volume = 0.5;
 
 let currentBgmKey = null;
-let bgmPausedByAway = false;
 
 function isAppInBackground() {
   return Boolean(document.hidden || document.visibilityState === 'hidden');
 }
 
 function stopBgmForAway() {
-  bgmPausedByAway = true;
   if (!bgmPlayer.paused) {
     bgmPlayer.pause();
   }
@@ -94,7 +94,6 @@ function startBgmPlayback() {
     return;
   }
   if (!bgmPlayer.src) return;
-  bgmPausedByAway = false;
   bgmPlayer.muted = false;
   const playPromise = bgmPlayer.play();
   if (playPromise && typeof playPromise.catch === 'function') {
@@ -123,8 +122,6 @@ function setBgmTrack(trackKey) {
 
   if (!isAppInBackground()) {
     startBgmPlayback();
-  } else {
-    bgmPausedByAway = true;
   }
 }
 
@@ -285,10 +282,10 @@ let stageLoadingState = {
   shownSessions: new Set()
 };
 
+// Banner ELIMINATED hanya muncul saat pemain tereliminasi (bukan saat pindah stage/loading)
 let eliminatedBannerState = {
   active: false,
   remaining: 0,
-  lastTick: null,
   wasEliminated: false
 };
 
@@ -454,6 +451,12 @@ function triggerStageLoadingIfNeeded(state) {
   stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
   stageLoadingState.doneSent = false;
 
+  // Reset status tereliminasi saat stage baru dimulai
+  eliminatedBannerState.active = false;
+  eliminatedBannerState.remaining = 0;
+  eliminatedBannerState.wasEliminated = false;
+  eliminatedBigBanner.style.display = 'none';
+
   if (typeof clearAllInputs === 'function') {
     clearAllInputs();
     if (typeof sendInput === 'function') sendInput();
@@ -486,6 +489,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
     document.getElementById('stage-loading-bar').style.width = `${pct}%`;
     centerBanner.classList.add('hidden');
+    eliminatedBigBanner.style.display = 'none';
     setBgmTrack('menu');
 
     if (rem <= 0) {
@@ -503,13 +507,15 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     stageLoadingOverlay.style.display = 'none';
   }
 
+  // Admin observer di mode bot tidak pernah tereliminasi
+  const isAdminObserver = Boolean(isObserverMode || (meEnt && meEnt.isObserver));
   const isNowEliminated = Boolean(
+    !isAdminObserver &&
     !stageLoadingState.active &&
-    meEnt &&
-    meEnt.eliminated &&
     serverState &&
-    serverState.phase !== 'PODIUM' &&
-    serverState.phase !== 'LOBBY'
+    serverState.phase === 'PLAYING' &&
+    meEnt &&
+    meEnt.eliminated
   );
 
   if (isNowEliminated && !eliminatedBannerState.wasEliminated) {
@@ -518,7 +524,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
   }
   eliminatedBannerState.wasEliminated = isNowEliminated;
 
-  if (!isNowEliminated || (serverState && serverState.phase === 'PODIUM')) {
+  if (!isNowEliminated) {
     eliminatedBannerState.active = false;
     eliminatedBannerState.remaining = 0;
     eliminatedBigBanner.style.display = 'none';
@@ -549,16 +555,16 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
 const PLAYER_HUE_SLOTS = [
-  0,    // Warna asli (Oranye/Kuning hangat)
-  195,  // Biru Cyan
-  115,  // Hijau Terang
-  315,  // Pink / Magenta
-  260,  // Ungu
-  35,   // Emas / Kuning Cerah
-  160,  // Tosca / Emerald
-  345,  // Merah Terang
-  225,  // Biru Royal
-  75    // Hijau Lime
+  0,
+  195,
+  115,
+  315,
+  260,
+  35,
+  160,
+  345,
+  225,
+  75
 ];
 
 const DEFAULT_CARD_BOUNDS = {
@@ -739,6 +745,7 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
 let myId = null;
 let myNameFallback = 'Player';
 let isAdminMode = false;
+let isObserverMode = false;
 let isHostMode = false;
 let fullMapView = false;
 let spectatorIndex = 0;
@@ -753,7 +760,6 @@ let particles = [];
 let camera = { x: 0, y: 0, zoom: 1, shake: 0 };
 let animClock = 0;
 
-// Mulai BGM menu utama sejak awal (jika tidak sedang di background)
 setBgmTrack('menu');
 
 const backToMenuBtn = document.createElement('button');
@@ -778,6 +784,7 @@ backToMenuBtn.addEventListener('click', () => {
 function returnToMainMenu() {
   sendWs({ type: 'leave_to_menu' });
   myId = null;
+  isObserverMode = false;
   pendingJoinPayload = null;
   serverState = null;
   renderEntities = {};
@@ -827,8 +834,13 @@ document.body.appendChild(playerMarkerBadge);
 
 function updatePlayerMarkerBadge(meEnt) {
   const txtEl = document.getElementById('player-marker-text');
-  if (!myId && Object.values(renderEntities).filter(e => !e.isBot).length === 0) {
+  if (!myId) {
     playerMarkerBadge.style.display = 'none';
+    return;
+  }
+  if (isObserverMode) {
+    playerMarkerBadge.style.display = 'flex';
+    txtEl.textContent = `ADMIN SPECTATOR: ${myNameFallback} (BUKAN PLAYER · M = FULL MAP)`;
     return;
   }
   if (meEnt) {
@@ -844,7 +856,6 @@ function updatePlayerMarkerBadge(meEnt) {
   }
 }
 
-// Cek apakah karakter sudah finish di Ronde 1 (menghilang dari arena & tidak punya collision lagi)
 function isRound1Finished(ent) {
   if (!ent) return false;
   if (ent.hiddenAfterFinish) return true;
@@ -863,7 +874,6 @@ function isRound1Finished(ent) {
   return false;
 }
 
-// Batas area 12 panel di Ronde 3
 function getRound3CardBounds(state) {
   if (state && state.cardBounds) {
     return state.cardBounds;
@@ -917,14 +927,14 @@ function getBaseZoom() {
 }
 
 function isPlayerMe(ent) {
-  if (!ent) return false;
+  if (!ent || isObserverMode) return false;
   if (myId && ent.id === myId) return true;
-  const humans = Object.values(renderEntities).filter(e => !e.isBot);
+  const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver);
   return !ent.isBot && humans.length === 1;
 }
 
 function getSpectatableEntities() {
-  return Object.values(renderEntities).filter(e => !e.eliminated && !isRound1Finished(e) && !isPlayerMe(e));
+  return Object.values(renderEntities).filter(e => !e.eliminated && !e.isObserver && !isRound1Finished(e) && !isPlayerMe(e));
 }
 
 function cycleSpectator(delta) {
@@ -1251,7 +1261,7 @@ function renderLobby(state) {
   lobbyRoomName.textContent = state.roomName;
 
   const roster = state.onlinePlayers || [];
-  const minReq = state.minPlayers || 5;
+  const minReq = state.minPlayers || MIN_ONLINE_PLAYERS_CLIENT;
   const enoughPlayers = roster.length >= minReq;
 
   lobbyPlayerCount.textContent = `${roster.length}/${minReq} min`;
@@ -1340,7 +1350,7 @@ function renderPodium(state) {
 
 let audioCtx = null;
 function playTone(type) {
-  if (isStageLoadingActive() || isAppInBackground()) return;
+  if (isStageLoadingActive() || isAppInBackground() || isObserverMode) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const osc = audioCtx.createOscillator();
@@ -1416,7 +1426,7 @@ function sendWs(obj) {
 }
 
 function sendInput() {
-  if (!myId) return;
+  if (!myId || isObserverMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearAllInputs();
@@ -1427,6 +1437,7 @@ function sendInput() {
 }
 
 function applyDirectionalKey(dir, pressed) {
+  if (isObserverMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearDirectionalInputs();
@@ -1444,7 +1455,7 @@ function renderRoomList(roomsArr) {
     .map(
       (r) => `
       <div class="room-item">
-        <span><b>${r.roomCode}</b> · ${r.phase} (${r.onlinePlayers}/${r.minPlayers || 5} pemain)</span>
+        <span><b>${r.roomCode}</b> · ${r.phase} (${r.onlinePlayers}/${r.minPlayers || MIN_ONLINE_PLAYERS_CLIENT} pemain)</span>
         <button type="button" class="room-join-mini" data-code="${r.roomCode}">Join Lobby</button>
       </div>`
     )
@@ -1468,8 +1479,8 @@ function renderOnlinePlayers(roster) {
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
     .map((p) => {
-      const badgeClass = p.isAdmin ? 'tag-admin' : (p.status === 'AFK!' ? 'tag-afk' : 'tag-online');
-      const badgeText = p.isHost ? `HOST·${p.score}p` : (p.isAdmin ? `ADMIN·${p.score}p` : `${p.score}p`);
+      const badgeClass = p.isObserver ? 'tag-admin' : (p.isAdmin ? 'tag-admin' : (p.status === 'AFK!' ? 'tag-afk' : 'tag-online'));
+      const badgeText = p.isObserver ? 'ADMIN SPEC' : (p.isHost ? `HOST·${p.score}p` : (p.isAdmin ? `ADMIN·${p.score}p` : `${p.score}p`));
       const meTag = p.id === myId ? '*' : '';
       return `
         <li class="online-item">
@@ -1501,15 +1512,26 @@ function connectSocket() {
       myId = msg.id;
       world = msg.world || world;
       isAdminMode = Boolean(msg.isAdmin);
+      isObserverMode = Boolean(msg.isObserver);
       isHostMode = Boolean(msg.isHost);
       fullMapView = false;
       stageLoadingState.shownSessions.clear();
+      eliminatedBannerState.active = false;
+      eliminatedBannerState.wasEliminated = false;
+      eliminatedBigBanner.style.display = 'none';
       hudRoom.textContent = `${msg.roomCode}`;
       joinScreen.classList.add('hidden');
       hud.classList.remove('hidden');
       onlinePanel.classList.remove('hidden');
-      dashBarWrap.classList.remove('hidden');
-      mobileControls.classList.remove('hidden');
+
+      if (isObserverMode) {
+        dashBarWrap.classList.add('hidden');
+        mobileControls.classList.add('hidden');
+      } else {
+        dashBarWrap.classList.remove('hidden');
+        mobileControls.classList.remove('hidden');
+      }
+
       if (isAdminMode) {
         fullmapBtn.classList.remove('hidden');
       } else {
@@ -1536,7 +1558,7 @@ fullmapBtn.addEventListener('click', () => {
 });
 
 function triggerHitOrThrownShake(strength = 8) {
-  if (isStageLoadingActive()) return;
+  if (isStageLoadingActive() || isObserverMode) return;
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
 
@@ -1592,8 +1614,9 @@ function handleState(state) {
   triggerStageLoadingIfNeeded(state);
   syncBgmWithGameState();
 
+  const minReq = state.minPlayers || MIN_ONLINE_PLAYERS_CLIENT;
   hudMode.textContent = state.phase === 'LOBBY'
-    ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
+    ? `LOBBY (${(state.onlinePlayers || []).length}/${minReq})`
     : state.modeName;
   hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
 
@@ -1610,7 +1633,7 @@ function handleState(state) {
   syncBallsState(state.balls);
 
   if (state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
-    const meEntity = state.entities.find(e => isPlayerMe(e));
+    const meEntity = isObserverMode ? null : state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
       spawnParticles(item);
       if (meEntity && !isRound1Finished(meEntity) && (item.type === 'hit' || item.type === 'thrown')) {
@@ -1631,6 +1654,7 @@ function handleState(state) {
 
   const activeIds = new Set();
   for (const ent of state.entities) {
+    if (ent.isObserver) continue;
     if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
       continue;
     }
@@ -1715,7 +1739,7 @@ function handleState(state) {
 }
 
 function triggerPunchVisual() {
-  if (isStageLoadingActive()) return;
+  if (isStageLoadingActive() || isObserverMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (meEnt && !meEnt.eliminated && !isRound1Finished(meEnt)) {
     const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
@@ -1729,18 +1753,23 @@ function triggerPunchVisual() {
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === playerNameInput || document.activeElement === roomCodeInput || document.activeElement === roomTitleInput) return;
 
+  if (e.code === 'KeyM' && isAdminMode) {
+    fullMapView = !fullMapView;
+    return;
+  }
+
   if (isStageLoadingActive()) {
     clearAllInputs();
     return;
   }
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (meEnt && (meEnt.eliminated || isRound1Finished(meEnt))) {
+  if (isObserverMode || (meEnt && (meEnt.eliminated || isRound1Finished(meEnt)))) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
   }
 
-  if (isRound1Finished(meEnt)) {
+  if (isObserverMode || isRound1Finished(meEnt)) {
     clearAllInputs();
     return;
   }
@@ -1761,13 +1790,11 @@ window.addEventListener('keydown', (e) => {
       triggerPunchVisual();
     }
   }
-  if (e.code === 'KeyM' && isAdminMode) {
-    fullMapView = !fullMapView;
-  }
   if (changed) sendInput();
 });
 
 window.addEventListener('keyup', (e) => {
+  if (isObserverMode) return;
   let changed = false;
   if (e.code === 'KeyW' || e.code === 'ArrowUp') { applyDirectionalKey('up', false); changed = true; }
   if (e.code === 'KeyS' || e.code === 'ArrowDown') { applyDirectionalKey('down', false); changed = true; }
@@ -1782,7 +1809,7 @@ window.addEventListener('keyup', (e) => {
 document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
   input.punch = true;
   sendInput();
   triggerPunchVisual();
@@ -1794,7 +1821,7 @@ document.getElementById('btn-punch').addEventListener('touchend', () => {
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
   input.jump = true; sendInput();
 });
 document.getElementById('btn-jump').addEventListener('touchend', () => {
@@ -1804,7 +1831,7 @@ document.getElementById('btn-jump').addEventListener('touchend', () => {
 document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
   input.dash = true; sendInput();
 });
 document.getElementById('btn-dash').addEventListener('touchend', () => {
@@ -1826,7 +1853,7 @@ const analogState = {
 
 function updateAnalogDirection(dx, dy) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) {
     clearAllInputs();
     sendInput();
     return;
@@ -1852,7 +1879,7 @@ function updateAnalogDirection(dx, dy) {
 }
 
 canvas.addEventListener('touchstart', (e) => {
-  if (!myId || analogState.active || isStageLoadingActive()) return;
+  if (!myId || analogState.active || isStageLoadingActive() || isObserverMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -1907,7 +1934,7 @@ canvas.addEventListener('touchend', releaseAnalog);
 canvas.addEventListener('touchcancel', releaseAnalog);
 
 function drawTouchAnalog() {
-  if (!myId || isStageLoadingActive()) return;
+  if (!myId || isStageLoadingActive() || isObserverMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -1945,7 +1972,8 @@ function drawTouchAnalog() {
 playBotBtn.addEventListener('click', () => {
   const nameVal = playerNameInput.value.trim() || 'Player';
   myNameFallback = nameVal;
-  pendingJoinPayload = { type: 'play_bots', name: nameVal };
+  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
+  pendingJoinPayload = { type: 'play_bots', name: nameVal, isAdmin: adminFlag };
   sendWs(pendingJoinPayload);
 });
 
@@ -2200,7 +2228,7 @@ function drawObstaclesAndBalls(dt) {
 }
 
 function drawCharacter(ent, dt) {
-  if (ent.eliminated || isRound1Finished(ent)) return;
+  if (ent.eliminated || ent.isObserver || isRound1Finished(ent)) return;
 
   ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
   ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
@@ -2450,8 +2478,10 @@ function loop(now) {
 
   const bounds = getViewBounds();
   const baseZoom = getBaseZoom();
-  const me = Object.values(renderEntities).find(e => isPlayerMe(e)) ||
-    (serverState && serverState.entities ? serverState.entities.find(e => isPlayerMe(e)) : null);
+  const me = isObserverMode
+    ? null
+    : (Object.values(renderEntities).find(e => isPlayerMe(e)) ||
+      (serverState && serverState.entities ? serverState.entities.find(e => isPlayerMe(e)) : null));
 
   updatePlayerMarkerBadge(me);
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
@@ -2474,7 +2504,7 @@ function loop(now) {
     const maxCamX = Math.max(0, bounds.w - viewW);
     const maxCamY = Math.max(0, bounds.h - viewH);
 
-    const isDeadOrFinishedR1 = Boolean(me && (me.eliminated || isRound1Finished(me)));
+    const isDeadOrFinishedR1 = Boolean(isObserverMode || (me && (me.eliminated || isRound1Finished(me))));
     const specTargets = getSpectatableEntities();
 
     if (
@@ -2488,7 +2518,9 @@ function loop(now) {
       spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
-      spectatorLabel.textContent = `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
+      spectatorLabel.textContent = isObserverMode
+        ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
+        : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
 
       const fPos = toViewPos(focusEnt.rx, focusEnt.ry);
       const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
@@ -2519,7 +2551,9 @@ function loop(now) {
   drawArena();
   drawObstaclesAndBalls(dt);
 
-  const sorted = Object.values(renderEntities).sort((a, b) => (a.ry + a.rz) - (b.ry + b.rz));
+  const sorted = Object.values(renderEntities)
+    .filter(e => !e.isObserver)
+    .sort((a, b) => (a.ry + a.rz) - (b.ry + b.rz));
   for (const ent of sorted) {
     drawCharacter(ent, dt);
   }
