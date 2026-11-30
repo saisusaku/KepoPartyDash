@@ -138,6 +138,338 @@ function unlockBgmOnInteraction() {
 });
 
 // ============================================================================
+// PANDUAN & SCREENSHOT TIAP STAGE (LOADING 10 DETIK)
+// ============================================================================
+function createStagePreviewDataUri(stageNum) {
+  const palettes = {
+    1: { bg1: '#2ec4b6', bg2: '#1982c4', accent: '#ffca3a', label: 'STAGE 1 · OBSTACLE RACE' },
+    2: { bg1: '#1d3557', bg2: '#2b5876', accent: '#ff9f1c', label: 'STAGE 2 · BALL TOSS ARENA' },
+    3: { bg1: '#3a0ca3', bg2: '#240046', accent: '#00f5d4', label: 'STAGE 3 · MEMORY CARD MATCH' },
+    4: { bg1: '#590d22', bg2: '#800f2f', accent: '#ff595e', label: 'STAGE 4 · SHRINKING ARENA' }
+  };
+  const p = palettes[stageNum] || palettes[1];
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${p.bg1}"/>
+          <stop offset="100%" stop-color="${p.bg2}"/>
+        </linearGradient>
+      </defs>
+      <rect width="640" height="360" fill="url(#g)"/>
+      <rect x="36" y="88" width="568" height="210" rx="22" fill="#fff3b0" stroke="#1d2d44" stroke-width="6"/>
+      <rect x="520" y="94" width="24" height="198" fill="#1d2d44"/>
+      <circle cx="145" cy="190" r="24" fill="${p.accent}" stroke="#1d2d44" stroke-width="5"/>
+      <circle cx="240" cy="175" r="24" fill="#4cc9f0" stroke="#1d2d44" stroke-width="5"/>
+      <rect x="340" y="135" width="18" height="110" rx="8" fill="#ff595e" stroke="#1d2d44" stroke-width="4"/>
+      <rect x="24" y="22" width="320" height="42" rx="10" fill="#1d2d44" stroke="${p.accent}" stroke-width="3"/>
+      <text x="40" y="50" fill="${p.accent}" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="20">${p.label}</text>
+    </svg>
+  `.trim();
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+const STAGE_GUIDES = {
+  1: {
+    title: 'STAGE 1 · LINTASAN RINTANGAN (OBSTACLE RACE)',
+    screenshot: '/static/stage1.png',
+    fallbackImg: createStagePreviewDataUri(1),
+    controls: 'Gerak: WASD / Panah / Analog · Lompat: Spasi · Dash: Shift / E · Pukul: F / J',
+    tips: [
+      'Hindari palang berputar dan dorongan lawan di sepanjang lintasan.',
+      'Gunakan Dash (Shift/E) dan Lompat (Spasi) untuk melewati rintangan lebih cepat.',
+      'Segera capai garis finish untuk mengamankan poin dan lolos ke ronde berikutnya.'
+    ]
+  },
+  2: {
+    title: 'STAGE 2 · LEMPAR BOLA KE KERANJANG (BALL TOSS)',
+    screenshot: '/static/stage2.png',
+    fallbackImg: createStagePreviewDataUri(2),
+    controls: 'Gerak: WASD / Panah / Analog · Pukul/Lempar: F / J · Dash: Shift / E',
+    tips: [
+      'Ambil bola yang muncul di arena lalu arahkan ke keranjang target.',
+      'Kamu bisa memukul atau menjatuhkan lawan yang sedang membawa bola.',
+      'Kumpulkan poin terbanyak sebelum waktu ronde habis.'
+    ]
+  },
+  3: {
+    title: 'STAGE 3 · COCOKKAN KARTU INGATAN (MEMORY CARD)',
+    screenshot: '/static/stage3.png',
+    fallbackImg: createStagePreviewDataUri(3),
+    controls: 'Gerak: WASD / Panah / Analog · Dash: Shift / E · Pukul: F / J',
+    tips: [
+      'Perhatikan dan hafalkan posisi ikon kartu saat kartu masih terbuka.',
+      'Setelah kartu tertutup, datangi lokasi ikon yang diminta pada banner atas.',
+      'Temukan pasangan ikon yang tepat secepat mungkin sebelum waktu habis.'
+    ]
+  },
+  4: {
+    title: 'STAGE 4 · ARENA MENYUSUT (SURVIVAL SHOWDOWN)',
+    screenshot: '/static/stage4.png',
+    fallbackImg: createStagePreviewDataUri(4),
+    controls: 'Gerak: WASD / Panah / Analog · Lompat: Spasi · Dash: Shift / E · Pukul: F / J',
+    tips: [
+      'Zona aman akan terus menyusut—tetap berada di dalam area aman.',
+      'Gunakan pukul dan dash untuk mendorong lawan keluar zona atau menjatuhkannya.',
+      'Bertahanlah paling akhir untuk meraih poin tertinggi.'
+    ]
+  }
+};
+
+const STAGE_LOADING_DURATION_SEC = 10;
+const ELIMINATED_BANNER_DURATION_SEC = 3;
+
+let stageLoadingState = {
+  active: false,
+  stageKey: null,
+  remaining: 0,
+  lastTick: null,
+  shownStages: new Set()
+};
+
+let eliminatedBannerState = {
+  active: false,
+  remaining: 0,
+  lastTick: null,
+  wasEliminated: false
+};
+
+const stageLoadingOverlay = document.createElement('div');
+stageLoadingOverlay.id = 'stage-loading-overlay';
+stageLoadingOverlay.style.cssText = `
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(11, 19, 43, 0.94);
+  backdrop-filter: blur(6px);
+`;
+stageLoadingOverlay.innerHTML = `
+  <div style="
+    width: min(760px, 96vw);
+    max-height: 92vh;
+    overflow-y: auto;
+    background: #1D2D44;
+    border: 4px solid #FFCA3A;
+    border-radius: 20px;
+    padding: 20px 22px;
+    color: #F8FAFC;
+    box-shadow: 0 18px 45px rgba(0,0,0,0.55);
+    font-family: 'Segoe UI', sans-serif;
+  ">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+      <div>
+        <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#00F5D4;">MEMUAT STAGE · PANDUAN PERMAINAN</div>
+        <h2 id="stage-guide-title" style="margin:4px 0 0;font-size:20px;font-weight:900;color:#FFCA3A;">STAGE</h2>
+      </div>
+      <div id="stage-loading-countdown" style="
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: #FFCA3A;
+        color: #1D2D44;
+        font-size: 14px;
+        font-weight: 900;
+        border: 2px solid #0B132B;
+      ">10.0s</div>
+    </div>
+
+    <div style="
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.14);
+      overflow: hidden;
+      margin-bottom: 16px;
+    ">
+      <div id="stage-loading-bar" style="
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, #00F5D4, #FFCA3A);
+        transition: width 0.1s linear;
+      "></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:start;">
+      <div>
+        <img
+          id="stage-guide-screenshot"
+          src=""
+          alt="Screenshot Stage"
+          style="
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            object-fit: cover;
+            border-radius: 14px;
+            border: 3px solid #FFCA3A;
+            background: #0B132B;
+            display: block;
+          "
+        />
+        <div style="
+          margin-top: 10px;
+          padding: 10px 12px;
+          border-radius: 12px;
+          background: rgba(11, 19, 43, 0.72);
+          border: 1px solid rgba(255, 202, 58, 0.35);
+          font-size: 12px;
+          font-weight: 700;
+          color: #00F5D4;
+        " id="stage-guide-controls"></div>
+      </div>
+
+      <div style="
+        background: rgba(11, 19, 43, 0.65);
+        border-radius: 14px;
+        padding: 14px 16px;
+        border: 2px solid rgba(255,255,255,0.12);
+      ">
+        <div style="font-size:14px;font-weight:900;color:#FFCA3A;margin-bottom:10px;">CARA BERMAIN</div>
+        <ul id="stage-guide-tips" style="margin:0;padding-left:18px;display:grid;gap:8px;font-size:13.5px;line-height:1.45;color:#E2E8F0;"></ul>
+      </div>
+    </div>
+  </div>
+`;
+document.body.appendChild(stageLoadingOverlay);
+
+const eliminatedBigBanner = document.createElement('div');
+eliminatedBigBanner.id = 'eliminated-big-banner';
+eliminatedBigBanner.style.cssText = `
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(55, 6, 23, 0.58);
+  text-align: center;
+  padding: 20px;
+`;
+eliminatedBigBanner.innerHTML = `
+  <div style="
+    font-family: 'Segoe UI', Impact, sans-serif;
+    font-size: clamp(46px, 11vw, 108px);
+    font-weight: 900;
+    letter-spacing: 5px;
+    color: #FF595E;
+    text-shadow:
+      0 6px 0 #1D2D44,
+      0 0 28px rgba(255, 89, 94, 0.75);
+    line-height: 1;
+  ">ELIMINATED</div>
+  <div id="eliminated-sub-timer" style="
+    margin-top: 12px;
+    padding: 6px 16px;
+    border-radius: 999px;
+    background: rgba(29, 45, 68, 0.92);
+    border: 2px solid #FFCA3A;
+    color: #FFCA3A;
+    font: 800 14px/1.2 'Segoe UI', sans-serif;
+  ">Beralih memantau pemain lain dalam 3.0s...</div>
+`;
+document.body.appendChild(eliminatedBigBanner);
+
+function getStageNumberFromState(state) {
+  if (!state || !myId) return null;
+  if (state.phase === 'LOBBY' || state.phase === 'PODIUM') return null;
+  const num = Number(state.modeIndex);
+  if ([1, 2, 3, 4].includes(num)) return num;
+  return null;
+}
+
+function triggerStageLoadingIfNeeded(state) {
+  const stageNum = getStageNumberFromState(state);
+  if (!stageNum) return;
+
+  const sessionKey = `${state.roomCode || 'ROOM'}_stage_${stageNum}`;
+  if (stageLoadingState.shownStages.has(sessionKey)) return;
+
+  stageLoadingState.shownStages.add(sessionKey);
+  stageLoadingState.active = true;
+  stageLoadingState.stageKey = stageNum;
+  stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
+  stageLoadingState.lastTick = performance.now();
+
+  const guide = STAGE_GUIDES[stageNum] || STAGE_GUIDES[1];
+  document.getElementById('stage-guide-title').textContent = guide.title;
+  document.getElementById('stage-guide-controls').textContent = guide.controls;
+
+  const tipsEl = document.getElementById('stage-guide-tips');
+  tipsEl.innerHTML = guide.tips.map(t => `<li>${t}</li>`).join('');
+
+  const imgEl = document.getElementById('stage-guide-screenshot');
+  imgEl.onerror = () => {
+    imgEl.onerror = null;
+    imgEl.src = guide.fallbackImg;
+  };
+  imgEl.src = guide.screenshot;
+
+  stageLoadingOverlay.style.display = 'flex';
+}
+
+function updateStageLoadingAndEliminated(dt, meEnt) {
+  // 1. Update Stage Loading 10 detik
+  if (stageLoadingState.active) {
+    stageLoadingState.remaining = Math.max(0, stageLoadingState.remaining - dt);
+    const rem = stageLoadingState.remaining;
+    const pct = Math.max(0, Math.min(100, (rem / STAGE_LOADING_DURATION_SEC) * 100));
+
+    document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
+    document.getElementById('stage-loading-bar').style.width = `${pct}%`;
+
+    if (rem <= 0 || (serverState && (serverState.phase === 'LOBBY' || serverState.phase === 'PODIUM'))) {
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
+    }
+  } else {
+    stageLoadingOverlay.style.display = 'none';
+  }
+
+  // 2. Update Banner ELIMINATED besar selama 3 detik sebelum memantau pihak lain
+  const isNowEliminated = Boolean(
+    meEnt &&
+    meEnt.eliminated &&
+    serverState &&
+    serverState.phase !== 'PODIUM' &&
+    serverState.phase !== 'LOBBY'
+  );
+
+  if (isNowEliminated && !eliminatedBannerState.wasEliminated) {
+    eliminatedBannerState.active = true;
+    eliminatedBannerState.remaining = ELIMINATED_BANNER_DURATION_SEC;
+  }
+  eliminatedBannerState.wasEliminated = isNowEliminated;
+
+  if (!isNowEliminated || (serverState && serverState.phase === 'PODIUM')) {
+    eliminatedBannerState.active = false;
+    eliminatedBannerState.remaining = 0;
+    eliminatedBigBanner.style.display = 'none';
+    return false; // Tidak sedang menahan spectator
+  }
+
+  if (eliminatedBannerState.active) {
+    eliminatedBannerState.remaining = Math.max(0, eliminatedBannerState.remaining - dt);
+    eliminatedBigBanner.style.display = 'flex';
+    document.getElementById('eliminated-sub-timer').textContent =
+      `Beralih memantau pemain lain dalam ${eliminatedBannerState.remaining.toFixed(1)}s...`;
+
+    if (eliminatedBannerState.remaining <= 0) {
+      eliminatedBannerState.active = false;
+      eliminatedBigBanner.style.display = 'none';
+      return false;
+    }
+    return true; // Masih dalam masa tampil 3 detik ELIMINATED sebelum memantau pihak lain
+  }
+
+  eliminatedBigBanner.style.display = 'none';
+  return false;
+}
+
+// ============================================================================
 // KONFIGURASI & SLICER SPRITE SHEET (WALK / RUN / PUNCH + COLOR SHIFT)
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
@@ -377,6 +709,12 @@ function returnToMainMenu() {
   renderEntities = {};
   renderBalls = [];
   fullMapView = false;
+  stageLoadingState.active = false;
+  stageLoadingState.shownStages.clear();
+  stageLoadingOverlay.style.display = 'none';
+  eliminatedBannerState.active = false;
+  eliminatedBannerState.wasEliminated = false;
+  eliminatedBigBanner.style.display = 'none';
   podiumOverlay.classList.add('hidden');
   lobbyOverlay.classList.add('hidden');
   sequenceHud.classList.add('hidden');
@@ -1090,6 +1428,7 @@ function connectSocket() {
       isAdminMode = Boolean(msg.isAdmin);
       isHostMode = Boolean(msg.isHost);
       fullMapView = false;
+      stageLoadingState.shownStages.clear();
       hudRoom.textContent = `${msg.roomCode}`;
       joinScreen.classList.add('hidden');
       hud.classList.remove('hidden');
@@ -1174,6 +1513,7 @@ function syncBallsState(ballsArr) {
 function handleState(state) {
   serverState = state;
   syncBgmWithGameState();
+  triggerStageLoadingIfNeeded(state);
 
   hudMode.textContent = state.phase === 'LOBBY'
     ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
@@ -2027,8 +2367,11 @@ function loop(now) {
 
   const bounds = getViewBounds();
   const baseZoom = getBaseZoom();
-  const me = Object.values(renderEntities).find(e => isPlayerMe(e));
+  const me = Object.values(renderEntities).find(e => isPlayerMe(e)) ||
+    (serverState && serverState.entities ? serverState.entities.find(e => isPlayerMe(e)) : null);
+
   updatePlayerMarkerBadge(me);
+  const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
 
   if (isAdminMode && fullMapView) {
     spectatorBar.classList.add('hidden');
@@ -2051,7 +2394,13 @@ function loop(now) {
     const isDeadOrFinishedR1 = Boolean(me && (me.eliminated || isRound1Finished(me)));
     const specTargets = getSpectatableEntities();
 
-    if (isDeadOrFinishedR1 && specTargets.length > 0 && serverState && serverState.phase !== 'PODIUM') {
+    if (
+      !holdingEliminatedBanner &&
+      isDeadOrFinishedR1 &&
+      specTargets.length > 0 &&
+      serverState &&
+      serverState.phase !== 'PODIUM'
+    ) {
       spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
@@ -2064,7 +2413,9 @@ function loop(now) {
       camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
     } else {
       spectatorBar.classList.add('hidden');
-      const followEnt = (me && !me.eliminated && !isRound1Finished(me)) ? me : specTargets[0];
+      const followEnt = (me && !me.eliminated && !isRound1Finished(me))
+        ? me
+        : (holdingEliminatedBanner && me ? me : specTargets[0]);
       if (followEnt) {
         const mPos = toViewPos(followEnt.rx, followEnt.ry);
         const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
