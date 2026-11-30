@@ -336,7 +336,6 @@ function getViewBounds() {
 
 function getBaseZoom() {
   const bounds = getViewBounds();
-  // Menjaga tinggi arena desktop tetap terbaca jelas di layar sempit maupun lebar
   if (canvas.width < 820) {
     return Math.max(0.58, Math.min(1.0, canvas.height / bounds.h));
   }
@@ -903,12 +902,14 @@ fullmapBtn.addEventListener('click', () => {
   fullMapView = !fullMapView;
 });
 
+// Getaran kamera hanya dipicu saat karakter milik kita terlempar atau dipukul
+function triggerHitOrThrownShake(strength = 8) {
+  camera.shake = Math.min(12, Math.max(camera.shake, strength));
+}
+
 function spawnParticles(fx) {
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
-  }
-  if (fx.type === 'hit' || fx.type === 'dash') {
-    camera.shake = Math.min(14, camera.shake + 7);
   }
   const count = fx.type === 'finish' ? 24 : 12;
   for (let i = 0; i < count; i++) {
@@ -965,7 +966,16 @@ function handleState(state) {
   syncBallsState(state.balls);
 
   if (state.fx && state.fx.length > 0) {
-    for (const item of state.fx) spawnParticles(item);
+    const meEntity = state.entities.find(e => isPlayerMe(e));
+    for (const item of state.fx) {
+      spawnParticles(item);
+      if (meEntity && (item.type === 'hit' || item.type === 'thrown')) {
+        const distToMe = Math.hypot((item.x || 0) - (meEntity.x || 0), (item.y || 0) - (meEntity.y || 0));
+        if (distToMe <= 70) {
+          triggerHitOrThrownShake(8);
+        }
+      }
+    }
   }
 
   if (state.phase === 'COUNTDOWN') {
@@ -1000,6 +1010,19 @@ function handleState(state) {
         re.punchProgress = 1.0;
       }
       re.punchActive = Boolean(ent.punchAnimTimer);
+
+      if (isPlayerMe(ent)) {
+        const prevSpeed = Math.hypot(re.vx || 0, re.vy || 0);
+        const currSpeed = Math.hypot(ent.vx || 0, ent.vy || 0);
+        const gotSlipped = Boolean(ent.slipTimer) && !re.slipTimer;
+        const gotLaunched = currSpeed > 420 && currSpeed - prevSpeed > 180;
+        const gotKnockedUp = (ent.vz || 0) > 180 || ((ent.z || 0) - (re.rz || 0) > 14);
+
+        if (gotSlipped || gotLaunched || gotKnockedUp) {
+          triggerHitOrThrownShake(8);
+        }
+      }
+
       if (typeof re.hueShift !== 'number') {
         re.hueShift = getHueShiftForEntity(ent);
       }
