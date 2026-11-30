@@ -54,7 +54,7 @@ const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 
 // ============================================================================
-// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3)
+// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + AUTO PAUSE SAAT PINDAH TAB
 // ============================================================================
 const BGM_TRACKS = {
   menu: '/static/menuutama.mp3',
@@ -71,13 +71,30 @@ bgmPlayer.muted = false;
 bgmPlayer.volume = 0.5;
 
 let currentBgmKey = null;
+let bgmPausedByAway = false;
+
+function isAppInBackground() {
+  return Boolean(document.hidden || document.visibilityState === 'hidden');
+}
+
+function stopBgmForAway() {
+  bgmPausedByAway = true;
+  if (!bgmPlayer.paused) {
+    bgmPlayer.pause();
+  }
+}
 
 bgmPlayer.addEventListener('error', () => {
   console.warn('Gagal memuat file BGM:', bgmPlayer.src, bgmPlayer.error);
 });
 
 function startBgmPlayback() {
+  if (isAppInBackground()) {
+    stopBgmForAway();
+    return;
+  }
   if (!bgmPlayer.src) return;
+  bgmPausedByAway = false;
   bgmPlayer.muted = false;
   const playPromise = bgmPlayer.play();
   if (playPromise && typeof playPromise.catch === 'function') {
@@ -92,7 +109,7 @@ function setBgmTrack(trackKey) {
   if (!targetSrc) return;
 
   if (currentBgmKey === trackKey) {
-    if (bgmPlayer.paused) {
+    if (!isAppInBackground() && bgmPlayer.paused) {
       startBgmPlayback();
     }
     return;
@@ -103,7 +120,12 @@ function setBgmTrack(trackKey) {
   bgmPlayer.src = targetSrc;
   bgmPlayer.currentTime = 0;
   bgmPlayer.load();
-  startBgmPlayback();
+
+  if (!isAppInBackground()) {
+    startBgmPlayback();
+  } else {
+    bgmPausedByAway = true;
+  }
 }
 
 function isStageLoadingActive() {
@@ -129,16 +151,43 @@ function resolveDesiredBgmKey() {
 }
 
 function syncBgmWithGameState() {
+  if (isAppInBackground()) {
+    stopBgmForAway();
+    return;
+  }
   setBgmTrack(resolveDesiredBgmKey());
 }
 
 function unlockBgmOnInteraction() {
+  if (isAppInBackground()) return;
   if (!currentBgmKey) {
     syncBgmWithGameState();
   } else if (bgmPlayer.paused) {
     startBgmPlayback();
   }
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (isAppInBackground()) {
+    stopBgmForAway();
+  } else {
+    syncBgmWithGameState();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  stopBgmForAway();
+});
+
+window.addEventListener('blur', () => {
+  stopBgmForAway();
+});
+
+window.addEventListener('focus', () => {
+  if (!isAppInBackground()) {
+    syncBgmWithGameState();
+  }
+});
 
 ['pointerdown', 'touchstart', 'keydown', 'click'].forEach((ev) => {
   window.addEventListener(ev, unlockBgmOnInteraction, { passive: true });
@@ -229,9 +278,11 @@ const ELIMINATED_BANNER_DURATION_SEC = 3;
 let stageLoadingState = {
   active: false,
   stageKey: null,
+  sessionKey: null,
+  endAt: 0,
   remaining: 0,
-  lastTick: null,
-  shownStages: new Set()
+  doneSent: false,
+  shownSessions: new Set()
 };
 
 let eliminatedBannerState = {
@@ -392,14 +443,16 @@ function triggerStageLoadingIfNeeded(state) {
   const stageNum = getStageNumberFromState(state);
   if (!stageNum) return;
 
-  const sessionKey = `${state.roomCode || 'ROOM'}_stage_${stageNum}`;
-  if (stageLoadingState.shownStages.has(sessionKey)) return;
+  const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${state.roundNumber || 1}_s${stageNum}`;
+  if (stageLoadingState.shownSessions.has(sessionKey)) return;
 
-  stageLoadingState.shownStages.add(sessionKey);
+  stageLoadingState.shownSessions.add(sessionKey);
   stageLoadingState.active = true;
   stageLoadingState.stageKey = stageNum;
+  stageLoadingState.sessionKey = sessionKey;
+  stageLoadingState.endAt = performance.now() + STAGE_LOADING_DURATION_SEC * 1000;
   stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
-  stageLoadingState.lastTick = performance.now();
+  stageLoadingState.doneSent = false;
 
   if (typeof clearAllInputs === 'function') {
     clearAllInputs();
@@ -425,10 +478,9 @@ function triggerStageLoadingIfNeeded(state) {
 }
 
 function updateStageLoadingAndEliminated(dt, meEnt) {
-  // 1. Update Stage Loading 10 detik (game menunggu loading selesai & BGM menuutama.mp3 diputar)
   if (stageLoadingState.active) {
-    stageLoadingState.remaining = Math.max(0, stageLoadingState.remaining - dt);
-    const rem = stageLoadingState.remaining;
+    const rem = Math.max(0, (stageLoadingState.endAt - performance.now()) / 1000);
+    stageLoadingState.remaining = rem;
     const pct = Math.max(0, Math.min(100, (rem / STAGE_LOADING_DURATION_SEC) * 100));
 
     document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
@@ -436,20 +488,21 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     centerBanner.classList.add('hidden');
     setBgmTrack('menu');
 
-    if (rem <= 0 || (serverState && (serverState.phase === 'LOBBY' || serverState.phase === 'PODIUM'))) {
-      stageLoadingState.active = false;
-      stageLoadingOverlay.style.display = 'none';
-      syncBgmWithGameState();
-      if (serverState && serverState.phase === 'COUNTDOWN') {
-        centerBanner.classList.remove('hidden');
-        centerBanner.textContent = serverState.timer > 0 ? `${serverState.modeName}\n${serverState.timer}` : 'MULAI!';
+    if (rem <= 0) {
+      if (!stageLoadingState.doneSent) {
+        stageLoadingState.doneSent = true;
+        sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
+      }
+      if (!serverState || serverState.phase !== 'STAGE_LOADING') {
+        stageLoadingState.active = false;
+        stageLoadingOverlay.style.display = 'none';
+        syncBgmWithGameState();
       }
     }
   } else {
     stageLoadingOverlay.style.display = 'none';
   }
 
-  // 2. Update Banner ELIMINATED besar selama 3 detik sebelum memantau pihak lain
   const isNowEliminated = Boolean(
     !stageLoadingState.active &&
     meEnt &&
@@ -700,7 +753,7 @@ let particles = [];
 let camera = { x: 0, y: 0, zoom: 1, shake: 0 };
 let animClock = 0;
 
-// Mulai BGM menu utama sejak awal
+// Mulai BGM menu utama sejak awal (jika tidak sedang di background)
 setBgmTrack('menu');
 
 const backToMenuBtn = document.createElement('button');
@@ -731,7 +784,7 @@ function returnToMainMenu() {
   renderBalls = [];
   fullMapView = false;
   stageLoadingState.active = false;
-  stageLoadingState.shownStages.clear();
+  stageLoadingState.shownSessions.clear();
   stageLoadingOverlay.style.display = 'none';
   eliminatedBannerState.active = false;
   eliminatedBannerState.wasEliminated = false;
@@ -1287,7 +1340,7 @@ function renderPodium(state) {
 
 let audioCtx = null;
 function playTone(type) {
-  if (isStageLoadingActive()) return;
+  if (isStageLoadingActive() || isAppInBackground()) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const osc = audioCtx.createOscillator();
@@ -1450,7 +1503,7 @@ function connectSocket() {
       isAdminMode = Boolean(msg.isAdmin);
       isHostMode = Boolean(msg.isHost);
       fullMapView = false;
-      stageLoadingState.shownStages.clear();
+      stageLoadingState.shownSessions.clear();
       hudRoom.textContent = `${msg.roomCode}`;
       joinScreen.classList.add('hidden');
       hud.classList.remove('hidden');
