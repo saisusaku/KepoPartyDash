@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Party Dash 2D - Lobby, Bot & Podium</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="join-screen" class="overlay">
+    <div class="card">
+      <div class="badge">MODE BOT &amp; ONLINE LOBBY · RONDE 1–4 · PODIUM</div>
+      <h1>PARTY DASH <span>2D</span></h1>
+      <p>Clear +1000 · Pukul/Bola/Panel +100 · Urutan 3 Gambar (3 Detik)</p>
+
+      <form id="join-form">
+        <input
+          type="text"
+          id="player-name"
+          placeholder="Nama pemain (ketik 'admin...' untuk Admin)"
+          maxlength="14"
+          autocomplete="off"
+          required
+        />
+
+        <button type="button" id="play-bot-btn" class="bot-mode-btn">MAIN SAMA BOT (RONDE 1–4)</button>
+
+        <div class="divider-label">ATAU MODE ONLINE (MASUK LOBBY)</div>
+
+        <div class="room-row">
+          <input
+            type="text"
+            id="room-code"
+            placeholder="Kode Room"
+            value="MAIN"
+            maxlength="8"
+            autocomplete="off"
+          />
+          <input
+            type="text"
+            id="room-title"
+            placeholder="Nama Room Baru"
+            maxlength="20"
+            autocomplete="off"
+          />
+        </div>
+
+        <label class="admin-check">
+          <input type="checkbox" id="admin-toggle" />
+          <span>Masuk sebagai Admin (Full Map View &amp; Kontrol Lobby)</span>
+        </label>
+
+        <div class="btn-group">
+          <button type="submit" id="play-btn">MASUK LOBBY</button>
+          <button type="button" id="create-btn">BUAT LOBBY BARU</button>
+        </div>
+      </form>
+
+      <div class="room-list-box">
+        <div class="room-list-header">
+          <span>LOBBY ONLINE AKTIF</span>
+          <button type="button" id="refresh-rooms-btn">Refresh</button>
+        </div>
+        <div id="rooms-container">Memuat lobby...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay Lobby Online (Menunggu Pemilik Lobby / Admin Start) -->
+  <div id="lobby-overlay" class="hidden">
+    <div class="lobby-card">
+      <div class="badge">LOBBY ONLINE · ROOM <span id="lobby-room-code">MAIN</span></div>
+      <h2 id="lobby-room-name">Lobby Utama</h2>
+      <p id="lobby-status-text">Menunggu pemilik lobby (Admin) menekan START...</p>
+
+      <div class="lobby-mode-row">
+        <label for="lobby-mode-select">Pilihan Ronde:</label>
+        <select id="lobby-mode-select">
+          <option value="0" selected>Berurutan (Ronde 1 -> 4)</option>
+          <option value="1">Ronde 1: Balapan</option>
+          <option value="2">Ronde 2: Kumpulkan Bola</option>
+          <option value="3">Ronde 3: Urutan Panel Gambar</option>
+          <option value="4">Ronde 4: Duel Arena Mengecil</option>
+        </select>
+      </div>
+
+      <div class="lobby-players-box">
+        <div class="lobby-players-header">PESERTA DI LOBBY (<span id="lobby-player-count">0</span>)</div>
+        <ul id="lobby-player-list"></ul>
+      </div>
+
+      <button type="button" id="start-game-btn" class="start-btn hidden">MULAI PERTANDINGAN (ADMIN)</button>
+    </div>
+  </div>
+
+  <!-- HUD Atas -->
+  <div id="hud" class="hidden">
+    <div class="hud-pill room-pill">ROOM: <span id="hud-room">MAIN</span></div>
+    <div class="hud-pill mode-pill" id="hud-mode">RONDE 1: BALAPAN</div>
+    <div class="hud-pill score-pill">POIN: <span id="hud-score">0</span></div>
+    <div class="hud-pill timer-pill"><span id="hud-timer">60</span>s</div>
+    <button type="button" id="orient-btn" class="hud-btn">MAP: AUTO</button>
+    <button type="button" id="fullmap-btn" class="hud-btn hidden">FULL MAP</button>
+  </div>
+
+  <!-- Banner Urutan Petunjuk Ronde 3 -->
+  <div id="sequence-hud" class="hidden">
+    <div id="sequence-title">URUTAN GAMBAR</div>
+    <canvas id="sequence-canvas" width="270" height="64"></canvas>
+  </div>
+
+  <!-- Modal Podium & Klasemen Poin -->
+  <div id="podium-overlay" class="hidden">
+    <div class="podium-card">
+      <h2>PODIUM RONDE</h2>
+      <div id="podium-stage"></div>
+      <div class="standings-title">KLASEMEN SELURUH PESERTA (BERDASARKAN POIN)</div>
+      <div id="standings-list"></div>
+    </div>
+  </div>
+
+  <!-- Panel Pemain Online -->
+  <div id="online-panel" class="hidden">
+    <div class="online-title">ONLINE (<span id="online-count">0</span>)</div>
+    <ul id="online-list"></ul>
+  </div>
+
+  <!-- Kontrol Spectator Saat Mati -->
+  <div id="spectator-bar" class="hidden">
+    <span id="spectator-label">MENONTON: -</span>
+    <div class="spec-btns">
+      <button type="button" id="spec-prev">PREV</button>
+      <button type="button" id="spec-next">NEXT</button>
+    </div>
+  </div>
+
+  <!-- Indikator Dash & Tembak/Pukul -->
+  <div id="dash-bar-wrap" class="hidden">
+    <div class="dash-label">DASH [SHIFT] · PUKUL/TEMBAK [F / J]</div>
+    <div class="dash-track">
+      <div id="dash-fill"></div>
+    </div>
+  </div>
+
+  <div id="center-banner" class="hidden"></div>
+
+  <!-- Kontrol Mobile / Touch -->
+  <div id="mobile-controls" class="hidden">
+    <button id="btn-punch" class="action-btn punch-btn">PUKUL</button>
+    <button id="btn-jump" class="action-btn jump-btn">LOMPAT</button>
+    <button id="btn-dash" class="action-btn dash-btn">DASH</button>
+  </div>
+
+  <canvas id="game-canvas"></canvas>
+  <script src="/static/game.js"></script>
+</body>
+</html>

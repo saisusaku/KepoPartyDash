@@ -1,0 +1,1702 @@
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+const joinScreen = document.getElementById('join-screen');
+const joinForm = document.getElementById('join-form');
+const playerNameInput = document.getElementById('player-name');
+const playBotBtn = document.getElementById('play-bot-btn');
+const roomCodeInput = document.getElementById('room-code');
+const roomTitleInput = document.getElementById('room-title');
+const adminToggle = document.getElementById('admin-toggle');
+const createBtn = document.getElementById('create-btn');
+const refreshRoomsBtn = document.getElementById('refresh-rooms-btn');
+const roomsContainer = document.getElementById('rooms-container');
+
+const lobbyOverlay = document.getElementById('lobby-overlay');
+const lobbyRoomCode = document.getElementById('lobby-room-code');
+const lobbyRoomName = document.getElementById('lobby-room-name');
+const lobbyStatusText = document.getElementById('lobby-status-text');
+const lobbyModeSelect = document.getElementById('lobby-mode-select');
+const lobbyPlayerCount = document.getElementById('lobby-player-count');
+const lobbyPlayerList = document.getElementById('lobby-player-list');
+const startGameBtn = document.getElementById('start-game-btn');
+
+const hud = document.getElementById('hud');
+const hudRoom = document.getElementById('hud-room');
+const hudMode = document.getElementById('hud-mode');
+const hudScore = document.getElementById('hud-score');
+const hudTimer = document.getElementById('hud-timer');
+const orientBtn = document.getElementById('orient-btn');
+const fullmapBtn = document.getElementById('fullmap-btn');
+
+const sequenceHud = document.getElementById('sequence-hud');
+const podiumOverlay = document.getElementById('podium-overlay');
+const podiumStage = document.getElementById('podium-stage');
+const standingsList = document.getElementById('standings-list');
+
+const onlinePanel = document.getElementById('online-panel');
+const onlineCount = document.getElementById('online-count');
+const onlineList = document.getElementById('online-list');
+
+const spectatorBar = document.getElementById('spectator-bar');
+const spectatorLabel = document.getElementById('spectator-label');
+const specPrevBtn = document.getElementById('spec-prev');
+const specNextBtn = document.getElementById('spec-next');
+
+const dashBarWrap = document.getElementById('dash-bar-wrap');
+const dashFill = document.getElementById('dash-fill');
+const centerBanner = document.getElementById('center-banner');
+const mobileControls = document.getElementById('mobile-controls');
+
+// ============================================================================
+// KONFIGURASI & SLICER SPRITE SHEET (WALK / RUN / PUNCH + COLOR SHIFT)
+// ============================================================================
+const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
+
+const spriteBank = {
+  loaded: false,
+  walk: [],
+  run: [],
+  punch: [],
+  tintedCache: new Map()
+};
+
+function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
+  const sCtx = srcCanvas.getContext('2d');
+  const w = srcCanvas.width;
+  const h = yEnd - yStart;
+  if (h <= 4 || w <= xMinScan) return [];
+
+  const imgData = sCtx.getImageData(0, yStart, w, h);
+  const data = imgData.data;
+
+  const colHasContent = new Array(w).fill(false);
+  for (let x = xMinScan; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      const idx = (y * w + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+      const isBg = a < 25 || (r > 244 && g > 244 && b > 244);
+      if (!isBg) {
+        colHasContent[x] = true;
+        break;
+      }
+    }
+  }
+
+  const segments = [];
+  let inSeg = false;
+  let segStart = 0;
+  for (let x = xMinScan; x < w; x++) {
+    if (colHasContent[x] && !inSeg) {
+      inSeg = true;
+      segStart = x;
+    } else if (!colHasContent[x] && inSeg) {
+      inSeg = false;
+      if (x - segStart >= 16) {
+        segments.push({ x1: segStart, x2: x });
+      }
+    }
+  }
+  if (inSeg && w - segStart >= 16) {
+    segments.push({ x1: segStart, x2: w });
+  }
+
+  const frames = [];
+  for (const seg of segments) {
+    let top = h;
+    let bottom = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = seg.x1; x < seg.x2; x++) {
+        const idx = (y * w + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const a = data[idx + 3];
+        const isBg = a < 25 || (r > 244 && g > 244 && b > 244);
+        if (!isBg) {
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+        }
+      }
+    }
+    if (bottom <= top) continue;
+
+    const pad = 4;
+    const fx = Math.max(0, seg.x1 - pad);
+    const fy = Math.max(0, yStart + top - pad);
+    const fw = Math.min(w - fx, (seg.x2 - seg.x1) + pad * 2);
+    const fh = Math.min(srcCanvas.height - fy, (bottom - top) + pad * 2);
+
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.width = fw;
+    frameCanvas.height = fh;
+    const fCtx = frameCanvas.getContext('2d');
+    fCtx.drawImage(srcCanvas, fx, fy, fw, fh, 0, 0, fw, fh);
+
+    const fImg = fCtx.getImageData(0, 0, fw, fh);
+    const fData = fImg.data;
+    for (let i = 0; i < fData.length; i += 4) {
+      if (fData[i] > 245 && fData[i + 1] > 245 && fData[i + 2] > 245) {
+        fData[i + 3] = 0;
+      }
+    }
+    fCtx.putImageData(fImg, 0, 0);
+    frames.push(frameCanvas);
+  }
+
+  return frames;
+}
+
+function sliceSpriteSheet(img) {
+  const temp = document.createElement('canvas');
+  temp.width = img.naturalWidth || img.width;
+  temp.height = img.naturalHeight || img.height;
+  const tCtx = temp.getContext('2d');
+  tCtx.drawImage(img, 0, 0);
+
+  const H = temp.height;
+  const W = temp.width;
+  const xMinScan = Math.floor(W * 0.18);
+  const rowH = Math.floor(H / 3);
+
+  spriteBank.walk = extractRowFrames(temp, 0, rowH, xMinScan);
+  spriteBank.run = extractRowFrames(temp, rowH, rowH * 2, xMinScan);
+  spriteBank.punch = extractRowFrames(temp, rowH * 2, H, xMinScan);
+  spriteBank.tintedCache.clear();
+  spriteBank.loaded =
+    spriteBank.walk.length > 0 &&
+    spriteBank.run.length > 0 &&
+    spriteBank.punch.length > 0;
+}
+
+const spriteSheetImg = new Image();
+spriteSheetImg.crossOrigin = 'anonymous';
+spriteSheetImg.onload = () => sliceSpriteSheet(spriteSheetImg);
+spriteSheetImg.src = SPRITE_SHEET_URL;
+
+function getHueShiftForEntity(ent) {
+  const seedStr = String(ent.id || ent.name || '0');
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) % 360;
+  }
+  return (hash * 47 + 28) % 360;
+}
+
+function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
+  const list = spriteBank[animType] && spriteBank[animType].length > 0
+    ? spriteBank[animType]
+    : (spriteBank.walk.length > 0 ? spriteBank.walk : null);
+  if (!list) return null;
+
+  const safeIdx = ((frameIdx % list.length) + list.length) % list.length;
+  const baseFrame = list[safeIdx];
+  const normHue = ((Math.round(hueDeg) % 360) + 360) % 360;
+
+  if (normHue === 0) return baseFrame;
+
+  const cacheKey = `${animType}_${safeIdx}_${normHue}`;
+  if (spriteBank.tintedCache.has(cacheKey)) {
+    return spriteBank.tintedCache.get(cacheKey);
+  }
+
+  const out = document.createElement('canvas');
+  out.width = baseFrame.width;
+  out.height = baseFrame.height;
+  const oCtx = out.getContext('2d');
+  oCtx.filter = `hue-rotate(${normHue}deg) saturate(1.12)`;
+  oCtx.drawImage(baseFrame, 0, 0);
+  oCtx.filter = 'none';
+
+  spriteBank.tintedCache.set(cacheKey, out);
+  return out;
+}
+
+// ============================================================================
+// STATE & UI GAME
+// ============================================================================
+let myId = null;
+let myNameFallback = 'Player';
+let isAdminMode = false;
+let isHostMode = false;
+let fullMapView = false;
+let orientMode = 'AUTO';
+let spectatorIndex = 0;
+let pendingJoinPayload = null;
+let ws = null;
+
+let world = { width: 2200, height: 760, startPos: 150, finishPos: 1980, trackMin: 115, trackMax: 645 };
+let serverState = null;
+let renderEntities = {};
+let renderBalls = [];
+let particles = [];
+let camera = { x: 0, y: 0, zoom: 1, shake: 0 };
+let animClock = 0;
+
+const backToMenuBtn = document.createElement('button');
+backToMenuBtn.id = 'back-to-menu-btn';
+backToMenuBtn.type = 'button';
+backToMenuBtn.textContent = 'KEMBALI KE MENU UTAMA';
+backToMenuBtn.style.cssText = `
+  margin-top: 14px;
+  padding: 11px 22px;
+  border-radius: 12px;
+  border: 3px solid #1D2D44;
+  background: #FFCA3A;
+  color: #1D2D44;
+  font: 900 13px/1 'Segoe UI', sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #1D2D44;
+`;
+backToMenuBtn.addEventListener('click', () => {
+  returnToMainMenu();
+});
+
+function returnToMainMenu() {
+  sendWs({ type: 'leave_to_menu' });
+  myId = null;
+  pendingJoinPayload = null;
+  serverState = null;
+  renderEntities = {};
+  renderBalls = [];
+  fullMapView = false;
+  podiumOverlay.classList.add('hidden');
+  lobbyOverlay.classList.add('hidden');
+  sequenceHud.classList.add('hidden');
+  spectatorBar.classList.add('hidden');
+  hud.classList.add('hidden');
+  onlinePanel.classList.add('hidden');
+  dashBarWrap.classList.add('hidden');
+  mobileControls.classList.add('hidden');
+  playerMarkerBadge.style.display = 'none';
+  joinScreen.classList.remove('hidden');
+  sendWs({ type: 'list_rooms' });
+}
+
+const playerMarkerBadge = document.createElement('div');
+playerMarkerBadge.id = 'player-marker-badge';
+playerMarkerBadge.style.cssText = `
+  position: fixed;
+  top: 64px;
+  left: 14px;
+  z-index: 35;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(29, 45, 68, 0.92);
+  border: 2px solid #FFCA3A;
+  color: #FFCA3A;
+  font: 800 12px/1.2 'Segoe UI', sans-serif;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  pointer-events: none;
+`;
+playerMarkerBadge.innerHTML = `<span style="width:12px;height:12px;border-radius:50%;background:#FFCA3A;border:2px solid #00F5D4;display:inline-block;"></span><span id="player-marker-text">KAMU</span>`;
+document.body.appendChild(playerMarkerBadge);
+
+function updatePlayerMarkerBadge(meEnt) {
+  const txtEl = document.getElementById('player-marker-text');
+  if (!myId && Object.values(renderEntities).filter(e => !e.isBot).length === 0) {
+    playerMarkerBadge.style.display = 'none';
+    return;
+  }
+  if (meEnt) {
+    playerMarkerBadge.style.display = 'flex';
+    const elimTag = meEnt.eliminated ? ' · TERELIMINASI' : '';
+    const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
+    const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
+    txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${holdTag}`;
+  } else {
+    playerMarkerBadge.style.display = 'flex';
+    txtEl.textContent = `KAMU: ${myNameFallback}`;
+  }
+}
+
+function isVerticalLayout() {
+  if (orientMode === 'MOBILE') return true;
+  if (orientMode === 'DESKTOP') return false;
+  return canvas.width < 820;
+}
+
+function toViewPos(wx, wy) {
+  if (!isVerticalLayout()) {
+    return { vx: wx, vy: wy };
+  }
+  const progress = wx / world.width;
+  const vx = (wy / world.height) * 760;
+  const vy = 2200 - progress * 2050;
+  return { vx, vy };
+}
+
+function getViewBounds() {
+  if (!isVerticalLayout()) {
+    return { w: 2200, h: 760 };
+  }
+  return { w: 760, h: 2200 };
+}
+
+function isPlayerMe(ent) {
+  if (!ent) return false;
+  if (myId && ent.id === myId) return true;
+  const humans = Object.values(renderEntities).filter(e => !e.isBot);
+  return !ent.isBot && humans.length === 1;
+}
+
+function getSpectatableEntities() {
+  return Object.values(renderEntities).filter(e => !e.eliminated && !isPlayerMe(e));
+}
+
+function cycleSpectator(delta) {
+  const targets = getSpectatableEntities();
+  if (targets.length === 0) return;
+  spectatorIndex = (spectatorIndex + delta + targets.length) % targets.length;
+}
+
+specPrevBtn.addEventListener('click', () => cycleSpectator(-1));
+specNextBtn.addEventListener('click', () => cycleSpectator(1));
+
+function roundRectPath(targetCtx, x, y, w, h, r) {
+  const rad = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+  targetCtx.beginPath();
+  targetCtx.moveTo(x + rad, y);
+  targetCtx.lineTo(x + w - rad, y);
+  targetCtx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  targetCtx.lineTo(x + w, y + h - rad);
+  targetCtx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  targetCtx.lineTo(x + rad, y + h);
+  targetCtx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  targetCtx.lineTo(x, y + rad);
+  targetCtx.quadraticCurveTo(x, y, x + rad, y);
+  targetCtx.closePath();
+}
+
+function drawIconArt(targetCtx, iconName, cx, cy, size) {
+  targetCtx.save();
+  targetCtx.translate(cx, cy);
+  const s = size / 24;
+  targetCtx.scale(s, s);
+  targetCtx.lineWidth = 2.2;
+  targetCtx.strokeStyle = '#1D2D44';
+
+  if (iconName === 'AWAN') {
+    targetCtx.fillStyle = '#E0FBFC';
+    targetCtx.beginPath();
+    targetCtx.arc(-6, 3, 7, 0, Math.PI * 2);
+    targetCtx.arc(5, 3, 7, 0, Math.PI * 2);
+    targetCtx.arc(0, -3, 8, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'PETIR') {
+    targetCtx.fillStyle = '#FFCA3A';
+    targetCtx.beginPath();
+    targetCtx.moveTo(3, -11);
+    targetCtx.lineTo(-7, 1);
+    targetCtx.lineTo(0, 1);
+    targetCtx.lineTo(-3, 11);
+    targetCtx.lineTo(7, -1);
+    targetCtx.lineTo(0, -1);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'HUJAN') {
+    targetCtx.fillStyle = '#4CC9F0';
+    targetCtx.beginPath();
+    targetCtx.moveTo(0, -11);
+    targetCtx.quadraticCurveTo(9, 2, 0, 10);
+    targetCtx.quadraticCurveTo(-9, 2, 0, -11);
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'BUNGA') {
+    targetCtx.fillStyle = '#FF595E';
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6;
+      targetCtx.beginPath();
+      targetCtx.arc(Math.cos(a) * 6.5, Math.sin(a) * 6.5, 4.8, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.stroke();
+    }
+    targetCtx.fillStyle = '#FFCA3A';
+    targetCtx.beginPath();
+    targetCtx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'LEBAH') {
+    targetCtx.fillStyle = '#FFCA3A';
+    targetCtx.beginPath();
+    targetCtx.ellipse(0, 1, 9, 6.5, 0, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+    targetCtx.fillStyle = '#1D2D44';
+    targetCtx.fillRect(-3, -5, 3, 12);
+    targetCtx.fillRect(3, -5, 3, 12);
+    targetCtx.fillStyle = 'rgba(255,255,255,0.85)';
+    targetCtx.beginPath();
+    targetCtx.ellipse(-3, -8, 4, 3, -0.3, 0, Math.PI * 2);
+    targetCtx.ellipse(3, -8, 4, 3, 0.3, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'DAUN') {
+    targetCtx.fillStyle = '#8AC926';
+    targetCtx.beginPath();
+    targetCtx.ellipse(0, 0, 10, 5.5, -0.6, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+    targetCtx.beginPath();
+    targetCtx.moveTo(-6, 5);
+    targetCtx.lineTo(6, -5);
+    targetCtx.stroke();
+  } else if (iconName === 'MATAHARI') {
+    targetCtx.strokeStyle = '#FF924C';
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8;
+      targetCtx.beginPath();
+      targetCtx.moveTo(Math.cos(a) * 8.5, Math.sin(a) * 8.5);
+      targetCtx.lineTo(Math.cos(a) * 12, Math.sin(a) * 12);
+      targetCtx.stroke();
+    }
+    targetCtx.fillStyle = '#FFCA3A';
+    targetCtx.strokeStyle = '#1D2D44';
+    targetCtx.beginPath();
+    targetCtx.arc(0, 0, 6.8, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'BULAN') {
+    targetCtx.fillStyle = '#FFE066';
+    targetCtx.beginPath();
+    targetCtx.arc(0, 0, 9, 0.35 * Math.PI, 1.65 * Math.PI);
+    targetCtx.quadraticCurveTo(2, 0, 0, 8.6);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.stroke();
+  } else if (iconName === 'BINTANG') {
+    targetCtx.fillStyle = '#FFCA3A';
+    targetCtx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 11 : 4.8;
+      const a = -Math.PI * 0.5 + (Math.PI * i) / 5;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) targetCtx.moveTo(x, y);
+      else targetCtx.lineTo(x, y);
+    }
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.stroke();
+  }
+
+  targetCtx.restore();
+}
+
+// Panel petunjuk target di atas arena Ronde 3
+function drawCardClueBanner(state) {
+  const tv = state.tvBig || { x: 860, y: 112, w: 480, h: 92 };
+  const tx = tv.x;
+  const ty = tv.y;
+  const tw = tv.w;
+  const th = tv.h;
+
+  ctx.save();
+  ctx.fillStyle = '#1D2D44';
+  roundRectPath(ctx, tx - 6, ty - 4, tw + 12, th + 8, 18);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#FFCA3A';
+  ctx.stroke();
+
+  if (state.cardPhase === 'SEARCH_5S' && state.targetIcon) {
+    drawIconArt(ctx, state.targetIcon, tx + 58, ty + th * 0.5, 42);
+
+    ctx.fillStyle = '#FFCA3A';
+    ctx.font = '900 18px Segoe UI, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 102, ty + 34);
+
+    ctx.fillStyle = '#00F5D4';
+    ctx.font = '800 14px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU TERTUTUP · SISA WAKTU: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 102, ty + 62);
+  } else {
+    ctx.fillStyle = '#FFCA3A';
+    ctx.font = '900 17px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`MENGACAK KARTU ${state.cardRound || 1}/${state.maxCardRounds || 5} — INGAT GAMBARNYA!`, tx + tw * 0.5, ty + 36);
+
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = '800 14px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU AKAN TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 64);
+  }
+
+  ctx.restore();
+}
+
+function drawFancyBasket(bk) {
+  const pulse = Math.sin(animClock * 5) * 3;
+  const r = bk.r;
+
+  ctx.save();
+  ctx.translate(bk.x, bk.y);
+
+  ctx.fillStyle = 'rgba(255, 159, 28, 0.18)';
+  ctx.beginPath();
+  ctx.arc(0, 0, r + pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 7]);
+  ctx.strokeStyle = '#FF9F1C';
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#FFFFFF';
+  roundRectPath(ctx, -46, -r - 22, 92, 34, 6);
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = '#1D2D44';
+  ctx.stroke();
+
+  ctx.strokeStyle = '#FF595E';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(-18, -r - 12, 36, 18);
+
+  ctx.strokeStyle = '#F8FAFC';
+  ctx.lineWidth = 2.2;
+  const netTopY = -r + 6;
+  const netBotY = r * 0.55;
+  for (let i = -3; i <= 3; i++) {
+    const topX = i * 10;
+    const botX = i * 6.5;
+    ctx.beginPath();
+    ctx.moveTo(topX, netTopY);
+    ctx.lineTo(botX, netBotY);
+    ctx.stroke();
+  }
+  for (let row = 1; row <= 3; row++) {
+    const ry = netTopY + ((netBotY - netTopY) * row) / 3.5;
+    const halfW = 30 - row * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-halfW, ry);
+    ctx.lineTo(halfW, ry);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#FF595E';
+  roundRectPath(ctx, -34, -r - 2, 68, 10, 5);
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#1D2D44';
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFCA3A';
+  ctx.font = '900 11px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('LEMPAR BOLA', 0, r * 0.82);
+
+  ctx.restore();
+}
+
+function renderLobby(state) {
+  if (!myId || state.isBotMode || state.phase !== 'LOBBY') {
+    lobbyOverlay.classList.add('hidden');
+    return;
+  }
+  lobbyOverlay.classList.remove('hidden');
+  lobbyRoomCode.textContent = state.roomCode;
+  lobbyRoomName.textContent = state.roomName;
+
+  const roster = state.onlinePlayers || [];
+  const minReq = state.minPlayers || 5;
+  const enoughPlayers = roster.length >= minReq;
+
+  lobbyPlayerCount.textContent = `${roster.length}/${minReq} min`;
+  lobbyPlayerList.innerHTML = roster
+    .map(p => `
+      <li class="lobby-player-row">
+        <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
+        <span class="host-badge">${p.isHost ? 'PEMILIK / ADMIN' : (p.isAdmin ? 'ADMIN' : 'SIAP')}</span>
+      </li>
+    `)
+    .join('');
+
+  const canStart = (myId === state.hostId) || isAdminMode || roster.some(p => p.id === myId && p.isAdmin);
+  if (canStart) {
+    startGameBtn.classList.remove('hidden');
+    lobbyModeSelect.disabled = false;
+    if (enoughPlayers) {
+      startGameBtn.disabled = false;
+      lobbyStatusText.textContent = `Pemain sudah ${roster.length}/${minReq}. Tekan START untuk memulai!`;
+    } else {
+      startGameBtn.disabled = true;
+      lobbyStatusText.textContent = `Menunggu minimal ${minReq} pemain di lobby (sekarang ${roster.length}/${minReq})...`;
+    }
+  } else {
+    startGameBtn.classList.add('hidden');
+    lobbyModeSelect.disabled = true;
+    lobbyStatusText.textContent = `Menunggu minimal ${minReq} pemain (${roster.length}/${minReq}) & pemilik lobby menekan START...`;
+  }
+}
+
+startGameBtn.addEventListener('click', () => {
+  if (startGameBtn.disabled) return;
+  const val = Number(lobbyModeSelect.value);
+  sendWs({
+    type: 'start_game',
+    modeIndex: val > 0 ? val : null
+  });
+});
+
+function renderSequenceHud(state) {
+  sequenceHud.classList.add('hidden');
+}
+
+function renderPodium(state) {
+  if (state.phase !== 'PODIUM') {
+    podiumOverlay.classList.add('hidden');
+    return;
+  }
+  podiumOverlay.classList.remove('hidden');
+  const list = state.standings || [];
+
+  const first = list[0] || { name: '-', score: 0 };
+  const second = list[1] || { name: '-', score: 0 };
+  const third = list[2] || { name: '-', score: 0 };
+
+  podiumStage.innerHTML = `
+    <div class="podium-col podium-2">
+      <div class="podium-name">JUARA 2: ${second.name}</div>
+      <div class="podium-pts">${second.score} pts</div>
+    </div>
+    <div class="podium-col podium-1">
+      <div class="podium-name">JUARA 1: ${first.name}</div>
+      <div class="podium-pts">${first.score} pts</div>
+    </div>
+    <div class="podium-col podium-3">
+      <div class="podium-name">JUARA 3: ${third.name}</div>
+      <div class="podium-pts">${third.score} pts</div>
+    </div>
+  `;
+
+  standingsList.innerHTML = list
+    .map(item => `
+      <div class="stand-row">
+        <span>#${item.rank} · ${item.name} ${item.eliminated ? '(TERELIMINASI)' : ''}</span>
+        <span>${item.score} POIN</span>
+      </div>
+    `)
+    .join('');
+
+  if (state.stayOnPodium && !standingsList.parentElement.contains(backToMenuBtn)) {
+    standingsList.parentElement.appendChild(backToMenuBtn);
+  } else if (!state.stayOnPodium && standingsList.parentElement.contains(backToMenuBtn)) {
+    backToMenuBtn.remove();
+  }
+}
+
+let audioCtx = null;
+function playTone(type) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+
+    if (type === 'jump') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.14);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } else if (type === 'dash' || type === 'punch') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.16);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else if (type === 'hit') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(65, now + 0.16);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else if (type === 'finish') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(554, now + 0.1);
+      osc.frequency.exponentialRampToValueAtTime(659, now + 0.2);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.start(now);
+      osc.stop(now + 0.4);
+    }
+  } catch (_) {}
+}
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+const input = { up: false, down: false, left: false, right: false, jump: false, dash: false, punch: false };
+
+function sendWs(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(obj));
+  }
+}
+
+function sendInput() {
+  if (myId) {
+    sendWs({ type: 'input', ...input });
+  }
+}
+
+function applyDirectionalKey(dir, pressed) {
+  if (!isVerticalLayout()) {
+    input[dir] = pressed;
+  } else {
+    if (dir === 'up') input.right = pressed;
+    if (dir === 'down') input.left = pressed;
+    if (dir === 'left') input.up = pressed;
+    if (dir === 'right') input.down = pressed;
+  }
+}
+
+function renderRoomList(roomsArr) {
+  if (!roomsArr || roomsArr.length === 0) {
+    roomsContainer.innerHTML = '<div>Belum ada lobby online aktif.</div>';
+    return;
+  }
+  roomsContainer.innerHTML = roomsArr
+    .map(
+      (r) => `
+      <div class="room-item">
+        <span><b>${r.roomCode}</b> · ${r.phase} (${r.onlinePlayers}/${r.minPlayers || 5} pemain)</span>
+        <button type="button" class="room-join-mini" data-code="${r.roomCode}">Join Lobby</button>
+      </div>`
+    )
+    .join('');
+
+  roomsContainer.querySelectorAll('.room-join-mini').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const code = btn.getAttribute('data-code');
+      roomCodeInput.value = code;
+      const nameVal = playerNameInput.value.trim() || 'Player';
+      myNameFallback = nameVal;
+      const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
+      pendingJoinPayload = { type: 'join', name: nameVal, roomCode: code, isAdmin: adminFlag };
+      sendWs(pendingJoinPayload);
+    });
+  });
+}
+
+function renderOnlinePlayers(roster) {
+  if (!roster) return;
+  onlineCount.textContent = roster.length;
+  onlineList.innerHTML = roster
+    .map((p) => {
+      const badgeClass = p.isAdmin ? 'tag-admin' : (p.status === 'AFK!' ? 'tag-afk' : 'tag-online');
+      const badgeText = p.isHost ? `HOST·${p.score}p` : (p.isAdmin ? `ADMIN·${p.score}p` : `${p.score}p`);
+      const meTag = p.id === myId ? '*' : '';
+      return `
+        <li class="online-item">
+          <span>${p.name}${meTag}</span>
+          <span class="${badgeClass}">${badgeText}</span>
+        </li>`;
+    })
+    .join('');
+}
+
+function connectSocket() {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+
+  ws.onopen = () => {
+    sendWs({ type: 'list_rooms' });
+    if (pendingJoinPayload) {
+      sendWs(pendingJoinPayload);
+    }
+  };
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === 'rooms') {
+      renderRoomList(msg.rooms);
+    } else if (msg.type === 'left_to_menu') {
+      renderRoomList(msg.rooms);
+    } else if (msg.type === 'joined') {
+      myId = msg.id;
+      world = msg.world || world;
+      isAdminMode = Boolean(msg.isAdmin);
+      isHostMode = Boolean(msg.isHost);
+      fullMapView = false;
+      hudRoom.textContent = `${msg.roomCode}`;
+      joinScreen.classList.add('hidden');
+      hud.classList.remove('hidden');
+      onlinePanel.classList.remove('hidden');
+      dashBarWrap.classList.remove('hidden');
+      mobileControls.classList.remove('hidden');
+      if (isAdminMode) {
+        fullmapBtn.classList.remove('hidden');
+      } else {
+        fullmapBtn.classList.add('hidden');
+      }
+    } else if (msg.type === 'state') {
+      handleState(msg);
+    }
+  };
+
+  ws.onclose = () => {
+    setTimeout(connectSocket, 1500);
+  };
+}
+connectSocket();
+
+refreshRoomsBtn.addEventListener('click', () => {
+  sendWs({ type: 'list_rooms' });
+});
+
+orientBtn.addEventListener('click', () => {
+  if (orientMode === 'AUTO') orientMode = 'MOBILE';
+  else if (orientMode === 'MOBILE') orientMode = 'DESKTOP';
+  else orientMode = 'AUTO';
+  orientBtn.textContent = `MAP: ${orientMode}`;
+});
+
+fullmapBtn.addEventListener('click', () => {
+  fullMapView = !fullMapView;
+});
+
+function spawnParticles(fx) {
+  if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
+    playTone(fx.type);
+  }
+  if (fx.type === 'hit' || fx.type === 'dash') {
+    camera.shake = Math.min(14, camera.shake + 7);
+  }
+  const count = fx.type === 'finish' ? 24 : 12;
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+    const speed = 70 + Math.random() * 200;
+    particles.push({
+      x: fx.x,
+      y: fx.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      size: 4 + Math.random() * 5,
+      color: fx.color || '#FFFFFF',
+      life: 0.45 + Math.random() * 0.25,
+      maxLife: 0.7
+    });
+  }
+}
+
+function syncBallsState(ballsArr) {
+  const incoming = ballsArr || [];
+  const updated = [];
+
+  for (let i = 0; i < incoming.length; i++) {
+    const b = incoming[i];
+    const prev = renderBalls[i];
+    let spawnPop = prev ? (prev.spawnPop || 0) : 1.0;
+    let spin = prev ? (prev.spin || 0) : 0;
+
+    if (prev && Math.hypot(b.x - prev.x, b.y - prev.y) > 180 && !b.holderId) {
+      spawnPop = 1.0;
+    }
+
+    updated.push({
+      ...b,
+      rx: prev ? prev.rx : b.x,
+      ry: prev ? prev.ry : b.y,
+      spin,
+      spawnPop
+    });
+  }
+  renderBalls = updated;
+}
+
+function handleState(state) {
+  serverState = state;
+  hudMode.textContent = state.phase === 'LOBBY'
+    ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
+    : state.modeName;
+  hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
+  renderOnlinePlayers(state.onlinePlayers);
+  renderLobby(state);
+  renderSequenceHud(state);
+  renderPodium(state);
+  syncBallsState(state.balls);
+
+  if (state.fx && state.fx.length > 0) {
+    for (const item of state.fx) spawnParticles(item);
+  }
+
+  if (state.phase === 'COUNTDOWN') {
+    centerBanner.classList.remove('hidden');
+    centerBanner.textContent = state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!';
+  } else {
+    centerBanner.classList.add('hidden');
+  }
+
+  const activeIds = new Set();
+  for (const ent of state.entities) {
+    if (state.modeIndex >= 2 && ent.eliminated && state.phase !== 'PODIUM') {
+      continue;
+    }
+
+    activeIds.add(ent.id);
+    if (!renderEntities[ent.id]) {
+      renderEntities[ent.id] = {
+        ...ent,
+        rx: ent.x,
+        ry: ent.y,
+        rz: ent.z,
+        animTimer: Math.random() * 10,
+        punchProgress: 0,
+        punchActive: false,
+        hueShift: getHueShiftForEntity(ent)
+      };
+    } else {
+      const re = renderEntities[ent.id];
+      const startedPunch = Boolean(ent.punchAnimTimer) && !re.punchActive;
+      if (startedPunch) {
+        re.punchProgress = 1.0;
+      }
+      re.punchActive = Boolean(ent.punchAnimTimer);
+      if (typeof re.hueShift !== 'number') {
+        re.hueShift = getHueShiftForEntity(ent);
+      }
+      Object.assign(re, ent);
+    }
+
+    if (isPlayerMe(ent)) {
+      hudScore.textContent = ent.score;
+      const pct = Math.max(0, Math.min(100, ((1.6 - ent.dashCooldown) / 1.6) * 100));
+      dashFill.style.width = `${pct}%`;
+    }
+  }
+
+  for (const id of Object.keys(renderEntities)) {
+    if (!activeIds.has(id)) delete renderEntities[id];
+  }
+}
+
+function triggerPunchVisual() {
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (meEnt && !meEnt.eliminated) {
+    const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
+    if (!holdingBall) {
+      meEnt.punchProgress = 1.0;
+      meEnt.animTimer = 0;
+    }
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === playerNameInput || document.activeElement === roomCodeInput || document.activeElement === roomTitleInput) return;
+
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (meEnt && meEnt.eliminated) {
+    if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
+    if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
+  }
+
+  let changed = false;
+  if (e.code === 'KeyW' || e.code === 'ArrowUp') { applyDirectionalKey('up', true); changed = true; }
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') { applyDirectionalKey('down', true); changed = true; }
+  if (e.code === 'KeyA' || e.code === 'ArrowLeft') { applyDirectionalKey('left', true); changed = true; }
+  if (e.code === 'KeyD' || e.code === 'ArrowRight') { applyDirectionalKey('right', true); changed = true; }
+  if (e.code === 'Space') { if (!input.jump) { input.jump = true; changed = true; } }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {
+    if (!input.dash) { input.dash = true; changed = true; }
+  }
+  if (e.code === 'KeyF' || e.code === 'KeyJ') {
+    if (!input.punch) {
+      input.punch = true;
+      changed = true;
+      triggerPunchVisual();
+    }
+  }
+  if (e.code === 'KeyM' && isAdminMode) {
+    fullMapView = !fullMapView;
+  }
+  if (changed) sendInput();
+});
+
+window.addEventListener('keyup', (e) => {
+  let changed = false;
+  if (e.code === 'KeyW' || e.code === 'ArrowUp') { applyDirectionalKey('up', false); changed = true; }
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') { applyDirectionalKey('down', false); changed = true; }
+  if (e.code === 'KeyA' || e.code === 'ArrowLeft') { applyDirectionalKey('left', false); changed = true; }
+  if (e.code === 'KeyD' || e.code === 'ArrowRight') { applyDirectionalKey('right', false); changed = true; }
+  if (e.code === 'Space') { input.jump = false; changed = true; }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') { input.dash = false; changed = true; }
+  if (e.code === 'KeyF' || e.code === 'KeyJ') { input.punch = false; changed = true; }
+  if (changed) sendInput();
+});
+
+document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  input.punch = true;
+  sendInput();
+  triggerPunchVisual();
+});
+document.getElementById('btn-punch').addEventListener('touchend', () => {
+  input.punch = false; sendInput();
+});
+
+document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
+  e.preventDefault(); input.jump = true; sendInput();
+});
+document.getElementById('btn-jump').addEventListener('touchend', () => {
+  input.jump = false; sendInput();
+});
+
+document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
+  e.preventDefault(); input.dash = true; sendInput();
+});
+document.getElementById('btn-dash').addEventListener('touchend', () => {
+  input.dash = false; sendInput();
+});
+
+playBotBtn.addEventListener('click', () => {
+  const nameVal = playerNameInput.value.trim() || 'Player';
+  myNameFallback = nameVal;
+  pendingJoinPayload = { type: 'play_bots', name: nameVal };
+  sendWs(pendingJoinPayload);
+});
+
+joinForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const nameVal = playerNameInput.value.trim() || 'Player';
+  myNameFallback = nameVal;
+  const codeVal = (roomCodeInput.value.trim() || 'MAIN').toUpperCase();
+  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
+  pendingJoinPayload = { type: 'join', name: nameVal, roomCode: codeVal, isAdmin: adminFlag };
+  sendWs(pendingJoinPayload);
+});
+
+createBtn.addEventListener('click', () => {
+  const nameVal = playerNameInput.value.trim() || 'Player';
+  myNameFallback = nameVal;
+  const codeVal = roomCodeInput.value.trim().toUpperCase();
+  const titleVal = roomTitleInput.value.trim();
+  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
+  pendingJoinPayload = {
+    type: 'create_and_join',
+    name: nameVal,
+    roomCode: codeVal,
+    roomName: titleVal,
+    isAdmin: adminFlag
+  };
+  sendWs(pendingJoinPayload);
+});
+
+function applyWorldTransform() {
+  ctx.save();
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.translate(-camera.x, -camera.y);
+}
+
+function drawArena() {
+  const activeMode = serverState ? serverState.modeIndex : 1;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  if (activeMode === 1) {
+    grad.addColorStop(0, '#2ec4b6');
+    grad.addColorStop(0.55, '#1982c4');
+    grad.addColorStop(1, '#145da0');
+  } else if (activeMode === 2) {
+    grad.addColorStop(0, '#1d3557');
+    grad.addColorStop(0.55, '#2b5876');
+    grad.addColorStop(1, '#162447');
+  } else if (activeMode === 3) {
+    grad.addColorStop(0, '#3a0ca3');
+    grad.addColorStop(0.55, '#240046');
+    grad.addColorStop(1, '#10002b');
+  } else {
+    grad.addColorStop(0, '#590d22');
+    grad.addColorStop(0.55, '#800f2f');
+    grad.addColorStop(1, '#370617');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  applyWorldTransform();
+  const vert = isVerticalLayout();
+  const bounds = getViewBounds();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 3.5;
+  for (let gx = 40; gx < bounds.w; gx += 170) {
+    for (let gy = 30; gy < bounds.h; gy += 150) {
+      const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 12;
+      ctx.beginPath();
+      ctx.arc(gx + wave, gy, 22, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  const buoys = [
+    { x: 240, y: 52 }, { x: 880, y: 48 }, { x: 1480, y: 54 }, { x: 2020, y: 50 },
+    { x: 360, y: 708 }, { x: 1060, y: 708 }, { x: 1740, y: 708 }
+  ];
+  for (const b of buoys) {
+    const bp = toViewPos(b.x, b.y);
+    const bob = Math.sin(animClock * 3 + b.x) * 4;
+    ctx.fillStyle = '#FF595E';
+    ctx.beginPath();
+    ctx.arc(bp.vx, bp.vy + bob, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(bp.vx, bp.vy + bob, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (!vert) {
+    const trackH = world.trackMax - world.trackMin;
+
+    ctx.fillStyle = activeMode === 2 ? '#0F2537' : (activeMode === 3 ? '#1A0933' : (activeMode === 4 ? '#2B0912' : '#C68228'));
+    roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    if (activeMode === 1) {
+      ctx.fillStyle = '#FFF3B0';
+    } else if (activeMode === 2) {
+      ctx.fillStyle = '#2A9D8F';
+    } else if (activeMode === 3) {
+      ctx.fillStyle = '#241B4B';
+    } else {
+      ctx.fillStyle = '#FDE2E4';
+    }
+    roundRectPath(ctx, 60, world.trackMin, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.strokeStyle = activeMode === 2 ? '#FFCA3A' : '#1D2D44';
+    ctx.stroke();
+
+    if (activeMode === 1) {
+      ctx.fillStyle = 'rgba(224, 159, 62, 0.16)';
+      for (let x = 90; x < world.width - 110; x += 64) {
+        for (let y = world.trackMin + 16; y < world.trackMax - 20; y += 64) {
+          if (((x + y) / 64) % 2 === 0) {
+            ctx.fillRect(x, y, 58, 58);
+          }
+        }
+      }
+      ctx.fillStyle = '#1982C4';
+      ctx.fillRect(world.startPos + 30, world.trackMin + 4, 12, trackH - 8);
+
+      const sq = 22;
+      for (let fy = world.trackMin + 4; fy < world.trackMax - 4; fy += sq) {
+        for (let col = 0; col < 2; col++) {
+          ctx.fillStyle = ((Math.floor(fy / sq) + col) % 2 === 0) ? '#1D2D44' : '#FFFFFF';
+          ctx.fillRect(world.finishPos + col * sq, fy, sq, Math.min(sq, world.trackMax - 4 - fy));
+        }
+      }
+    } else if (activeMode === 2) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(1100, world.trackMin + 8);
+      ctx.lineTo(1100, world.trackMax - 8);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(1100, 380, 92, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (serverState && serverState.basket) {
+        drawFancyBasket(serverState.basket);
+      }
+    } else if (activeMode === 3) {
+      drawCardClueBanner(serverState);
+
+      if (serverState.panels) {
+        serverState.panels.forEach((pn, idx) => {
+          const isClosed = Boolean(pn.flipped);
+          roundRectPath(ctx, pn.x, pn.y, pn.w, pn.h, 14);
+          ctx.fillStyle = isClosed ? '#3B28CC' : '#FFFFFF';
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = isClosed ? '#1D2D44' : (pn.icon === serverState.targetIcon ? '#8AC926' : '#FFCA3A');
+          ctx.stroke();
+
+          if (isClosed) {
+            // Platform tertutup polos/bersih tanpa efek semut TV
+            roundRectPath(ctx, pn.x + 8, pn.y + 8, pn.w - 16, pn.h - 16, 10);
+            ctx.fillStyle = '#4361EE';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.stroke();
+
+            ctx.fillStyle = '#FFCA3A';
+            ctx.font = '900 26px Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('?', pn.x + pn.w * 0.5, pn.y + pn.h * 0.52);
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.font = '800 11px Segoe UI, sans-serif';
+            ctx.fillText(`KARTU #${idx + 1}`, pn.x + pn.w * 0.5, pn.y + pn.h - 12);
+          } else {
+            // Saat mengacak, gambar kartu TERLIHAT pada platform
+            drawIconArt(ctx, pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h * 0.42, 34);
+            ctx.fillStyle = '#1D2D44';
+            ctx.font = '900 13px Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h - 14);
+          }
+        });
+      }
+    } else if (activeMode === 4) {
+      const m = serverState ? (serverState.shrinkMargin || 0) : 0;
+      const lx = 260 + m;
+      const rx = 1940 - m;
+      const ty = 115 + m * 0.45;
+      const by = 645 - m * 0.45;
+
+      ctx.fillStyle = 'rgba(255, 89, 94, 0.25)';
+      ctx.fillRect(60, world.trackMin, world.width - 120, trackH);
+
+      if (lx < rx && ty < by) {
+        ctx.fillStyle = '#FFF3B0';
+        roundRectPath(ctx, lx, ty, rx - lx, by - ty, 18);
+        ctx.fill();
+        ctx.strokeStyle = '#FF595E';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+    }
+  } else {
+    const p1 = toViewPos(60, world.trackMin);
+    const p2 = toViewPos(world.width - 60, world.trackMax);
+    const vx = Math.min(p1.vx, p2.vx);
+    const vy = Math.min(p1.vy, p2.vy);
+    const vw = Math.abs(p2.vx - p1.vx);
+    const vh = Math.abs(p2.vy - p1.vy);
+
+    ctx.fillStyle = '#FFF3B0';
+    roundRectPath(ctx, vx, vy, vw, vh, 22);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    if (!serverState || serverState.modeIndex === 1) {
+      const finView = toViewPos(world.finishPos, 380);
+      ctx.fillStyle = '#8AC926';
+      ctx.fillRect(vx + 6, finView.vy - 10, vw - 12, 18);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawObstaclesAndBalls(dt) {
+  if (!serverState) return;
+  applyWorldTransform();
+
+  for (const sw of serverState.sweepers || []) {
+    const pos = toViewPos(sw.x, sw.y);
+    ctx.save();
+    ctx.translate(pos.vx, pos.vy);
+    const angle = isVerticalLayout() ? -sw.angle + Math.PI * 0.5 : sw.angle;
+    ctx.rotate(angle);
+    ctx.fillStyle = sw.color;
+    roundRectPath(ctx, -sw.length, -sw.thickness * 0.5, sw.length * 2, sw.thickness, sw.thickness * 0.5);
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const b of renderBalls) {
+    if (b.scored) continue;
+
+    b.rx += (b.x - b.rx) * Math.min(1, dt * 18);
+    b.ry += (b.y - b.ry) * Math.min(1, dt * 18);
+    if (b.spawnPop > 0) {
+      b.spawnPop = Math.max(0, b.spawnPop - dt * 3.5);
+    }
+
+    const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
+    b.spin += dt * (2.5 + ballSpeed * 0.035);
+
+    const pos = toViewPos(b.rx, b.ry);
+    const popScale = 1 + Math.sin(b.spawnPop * Math.PI) * 0.45;
+    const bounceOffset = b.holderId ? 10 : Math.abs(Math.sin(animClock * 7 + b.x * 0.02)) * 4;
+
+    ctx.fillStyle = 'rgba(29, 45, 68, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(pos.vx, pos.vy + b.r * 0.75, b.r * 0.85, b.r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (b.spawnPop > 0.05) {
+      ctx.strokeStyle = `rgba(255, 202, 58, ${b.spawnPop})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(pos.vx, pos.vy, b.r * (1.8 - b.spawnPop * 0.6), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.translate(pos.vx, pos.vy - bounceOffset);
+    ctx.scale(popScale, popScale);
+    ctx.rotate(b.spin);
+
+    ctx.fillStyle = '#FF9F1C';
+    ctx.beginPath();
+    ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FFF3B0';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-b.r * 0.65, 0);
+    ctx.lineTo(b.r * 0.65, 0);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFE66D';
+    ctx.beginPath();
+    ctx.arc(-b.r * 0.35, -b.r * 0.35, Math.max(2.5, b.r * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawCharacter(ent, dt) {
+  if (ent.eliminated) return;
+
+  ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
+  ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
+  ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
+
+  if (ent.punchProgress > 0) {
+    ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
+  }
+
+  const speed = Math.hypot(ent.vx || 0, ent.vy || 0);
+  const isPunching = ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer);
+  const isRunning = speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15);
+  const isWalking = speed > 15;
+
+  let animState = 'walk';
+  let animFps = 8;
+  if (isPunching) {
+    animState = 'punch';
+    animFps = 18;
+  } else if (isRunning) {
+    animState = 'run';
+    animFps = 14;
+  } else if (isWalking) {
+    animState = 'walk';
+    animFps = 10;
+  } else {
+    animState = 'walk';
+    animFps = 3;
+  }
+
+  ent.animTimer = (ent.animTimer || 0) + dt * animFps;
+
+  let frameIndex = Math.floor(ent.animTimer);
+  if (isPunching && spriteBank.punch.length > 0) {
+    const pLen = spriteBank.punch.length;
+    const pRatio = 1 - ent.punchProgress;
+    frameIndex = Math.min(pLen - 1, Math.floor(pRatio * pLen));
+  }
+
+  const pos = toViewPos(ent.rx, ent.ry);
+  const isMe = isPlayerMe(ent);
+  const bodyY = -ent.rz * 0.85;
+
+  applyWorldTransform();
+  ctx.translate(pos.vx, pos.vy);
+
+  const shadowScale = Math.max(0.45, 1 - ent.rz / 130);
+  ctx.fillStyle = 'rgba(29, 45, 68, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(0, 8, (ent.radius || 22) * shadowScale, (ent.radius || 22) * 0.55 * shadowScale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (isMe) {
+    const pulse = 1 + Math.sin(animClock * 8) * 0.1;
+    ctx.fillStyle = 'rgba(255, 202, 58, 0.25)';
+    ctx.beginPath();
+    ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 20) * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#FFCA3A';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 20) * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#00F5D4';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, bodyY + 4, (ent.radius || 22) + 12, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const spriteFrame = getTintedSpriteFrame(animState, frameIndex, ent.hueShift || 0);
+  const targetHeight = 66;
+  const movingLeft = (ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10);
+  const dirSign = movingLeft ? -1 : 1;
+  const lungeX = isPunching ? Math.sin(ent.punchProgress * Math.PI) * 10 * dirSign : 0;
+
+  if (spriteFrame) {
+    const aspect = spriteFrame.width / Math.max(1, spriteFrame.height);
+    const drawH = targetHeight;
+    const drawW = drawH * aspect;
+
+    ctx.save();
+    ctx.translate(lungeX, bodyY - drawH * 0.35);
+    if (movingLeft) {
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(spriteFrame, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx.restore();
+
+    if (isPunching) {
+      const impactAlpha = Math.sin(ent.punchProgress * Math.PI);
+      const hitX = lungeX + dirSign * (drawW * 0.48);
+      const hitY = bodyY - drawH * 0.36;
+      ctx.save();
+      ctx.translate(hitX, hitY);
+      ctx.globalAlpha = impactAlpha;
+      ctx.strokeStyle = '#FFCA3A';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 + (1 - ent.punchProgress) * 10, -0.7, 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    ctx.fillStyle = ent.color || '#4CC9F0';
+    ctx.beginPath();
+    ctx.arc(lungeX, bodyY, ent.radius || 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+  }
+
+  if (ent.slipTimer) {
+    ctx.strokeStyle = '#00F5D4';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, bodyY, (ent.radius || 22) + 8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const topHeadY = bodyY - targetHeight * 0.72 - 10;
+
+  if (isMe) {
+    const bobArrow = Math.sin(animClock * 7) * 3;
+    ctx.fillStyle = '#FFCA3A';
+    ctx.strokeStyle = '#1D2D44';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, topHeadY - 16 + bobArrow);
+    ctx.lineTo(-7, topHeadY - 25 + bobArrow);
+    ctx.lineTo(7, topHeadY - 25 + bobArrow);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.font = isMe ? '900 13px Segoe UI, sans-serif' : '800 12px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  const prefix = ent.isAdmin ? '[ADMIN] ' : '';
+  const suffix = isMe ? ' (KAMU)' : '';
+  const slipTag = ent.slipTimer ? ' [TERPLESET]' : '';
+  const label = `${prefix}${ent.name}${suffix}${slipTag} · ${ent.score}p`;
+
+  if (isMe) {
+    const textW = ctx.measureText(label).width + 16;
+    ctx.fillStyle = 'rgba(29, 45, 68, 0.94)';
+    ctx.fillRect(-textW * 0.5, topHeadY - 13, textW, 19);
+  }
+
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = '#1D2D44';
+  ctx.strokeText(label, 0, topHeadY);
+  ctx.fillStyle = ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
+  ctx.fillText(label, 0, topHeadY);
+
+  if (ent.idleWarning) {
+    ctx.fillStyle = '#FF595E';
+    ctx.strokeText('GERAK! AFK!', 0, topHeadY - 18);
+    ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
+  }
+
+  ctx.restore();
+}
+
+function drawPodiumSideWalkers(dt) {
+  if (!serverState || serverState.phase !== 'PODIUM') return;
+  const standings = serverState.standings || [];
+  if (standings.length === 0) return;
+
+  const leftEnt = standings[0];
+  const rightEnt = standings[1] || standings[0];
+  const walkFrame = Math.floor(animClock * 9);
+
+  const drawSideWalker = (item, xPos, yPos, flipHoriz) => {
+    const hue = getHueShiftForEntity(item);
+    const frame = getTintedSpriteFrame('walk', walkFrame, hue);
+    const bob = Math.abs(Math.sin(animClock * 9)) * 4;
+
+    ctx.save();
+    ctx.translate(xPos, yPos - bob);
+
+    ctx.fillStyle = 'rgba(29, 45, 68, 0.85)';
+    roundRectPath(ctx, -46, 26, 92, 14, 7);
+    ctx.fill();
+
+    if (frame) {
+      const h = 68;
+      const w = h * (frame.width / Math.max(1, frame.height));
+      ctx.save();
+      if (flipHoriz) ctx.scale(-1, 1);
+      ctx.drawImage(frame, -w * 0.5, -h * 0.5, w, h);
+      ctx.restore();
+    }
+
+    ctx.font = '800 12px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1D2D44';
+    const txt = `${item.name} (${item.score}p)`;
+    ctx.strokeText(txt, 0, -42);
+    ctx.fillStyle = '#FFCA3A';
+    ctx.fillText(txt, 0, -42);
+    ctx.restore();
+  };
+
+  const baseY = Math.min(canvas.height - 110, Math.max(240, canvas.height * 0.62));
+  drawSideWalker(leftEnt, 110, baseY, false);
+  drawSideWalker(rightEnt, canvas.width - 110, baseY, true);
+}
+
+function updateAndDrawParticles(dt) {
+  applyWorldTransform();
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    const pos = toViewPos(p.x, p.y);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.92;
+    p.vy *= 0.92;
+    p.life -= dt;
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+      continue;
+    }
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(pos.vx, pos.vy, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  animClock += dt;
+
+  const bounds = getViewBounds();
+  const me = Object.values(renderEntities).find(e => isPlayerMe(e));
+  updatePlayerMarkerBadge(me);
+
+  if (isAdminMode && fullMapView) {
+    spectatorBar.classList.add('hidden');
+    const targetZoom = Math.min(canvas.width / bounds.w, canvas.height / bounds.h);
+    camera.zoom += (targetZoom - camera.zoom) * Math.min(1, dt * 8);
+    const viewW = canvas.width / camera.zoom;
+    const viewH = canvas.height / camera.zoom;
+    const targetCamX = -(viewW - bounds.w) * 0.5;
+    const targetCamY = -(viewH - bounds.h) * 0.5;
+    camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8);
+    camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8);
+  } else {
+    camera.zoom += (1 - camera.zoom) * Math.min(1, dt * 8);
+    const isDead = Boolean(me && me.eliminated);
+    const specTargets = getSpectatableEntities();
+
+    if (isDead && specTargets.length > 0 && serverState && serverState.phase !== 'PODIUM') {
+      spectatorBar.classList.remove('hidden');
+      const safeIdx = spectatorIndex % specTargets.length;
+      const focusEnt = specTargets[safeIdx];
+      spectatorLabel.textContent = `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
+
+      const fPos = toViewPos(focusEnt.rx, focusEnt.ry);
+      const maxCamX = Math.max(0, bounds.w - canvas.width);
+      const maxCamY = Math.max(0, bounds.h - canvas.height);
+      const targetCamX = Math.max(0, Math.min(maxCamX, fPos.vx - canvas.width * 0.36));
+      const targetCamY = Math.max(0, Math.min(maxCamY, fPos.vy - canvas.height * 0.52));
+      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
+      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
+    } else {
+      spectatorBar.classList.add('hidden');
+      const followEnt = (me && !me.eliminated) ? me : specTargets[0];
+      if (followEnt) {
+        const mPos = toViewPos(followEnt.rx, followEnt.ry);
+        const maxCamX = Math.max(0, bounds.w - canvas.width);
+        const maxCamY = Math.max(0, bounds.h - canvas.height);
+        const targetCamX = Math.max(0, Math.min(maxCamX, mPos.vx - canvas.width * 0.36));
+        const targetCamY = Math.max(0, Math.min(maxCamY, mPos.vy - canvas.height * 0.52));
+        camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
+        camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
+      }
+    }
+  }
+
+  if (camera.shake > 0) {
+    camera.x += (Math.random() - 0.5) * camera.shake;
+    camera.y += (Math.random() - 0.5) * camera.shake;
+    camera.shake = Math.max(0, camera.shake - dt * 38);
+  }
+
+  drawArena();
+  drawObstaclesAndBalls(dt);
+
+  const sorted = Object.values(renderEntities).sort((a, b) => (a.ry + a.rz) - (b.ry + b.rz));
+  for (const ent of sorted) {
+    drawCharacter(ent, dt);
+  }
+
+  updateAndDrawParticles(dt);
+  drawPodiumSideWalkers(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
