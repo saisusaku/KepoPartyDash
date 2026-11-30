@@ -54,7 +54,7 @@ const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 
 // ============================================================================
-// SISTEM MUSIK LOOPING (BGM) DARI /static/
+// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3)
 // ============================================================================
 const BGM_TRACKS = {
   menu: '/static/menuutama.mp3',
@@ -67,29 +67,43 @@ const BGM_TRACKS = {
 const bgmPlayer = new Audio();
 bgmPlayer.loop = true;
 bgmPlayer.preload = 'auto';
-bgmPlayer.volume = 0.45;
+bgmPlayer.muted = false;
+bgmPlayer.volume = 0.5;
+
 let currentBgmKey = null;
+
+bgmPlayer.addEventListener('error', () => {
+  console.warn('Gagal memuat file BGM:', bgmPlayer.src, bgmPlayer.error);
+});
+
+function startBgmPlayback() {
+  if (!bgmPlayer.src) return;
+  bgmPlayer.muted = false;
+  const playPromise = bgmPlayer.play();
+  if (playPromise && typeof playPromise.catch === 'function') {
+    playPromise.catch((err) => {
+      console.warn('BGM tertahan autoplay atau error:', err.message || err);
+    });
+  }
+}
 
 function setBgmTrack(trackKey) {
   const targetSrc = BGM_TRACKS[trackKey];
   if (!targetSrc) return;
 
-  if (currentBgmKey === trackKey && !bgmPlayer.paused) {
+  if (currentBgmKey === trackKey) {
+    if (bgmPlayer.paused) {
+      startBgmPlayback();
+    }
     return;
   }
 
-  if (currentBgmKey !== trackKey) {
-    currentBgmKey = trackKey;
-    bgmPlayer.src = targetSrc;
-    bgmPlayer.currentTime = 0;
-  }
-
-  const playPromise = bgmPlayer.play();
-  if (playPromise && typeof playPromise.catch === 'function') {
-    playPromise.catch(() => {
-      // Menunggu interaksi pengguna jika autoplay diblokir browser
-    });
-  }
+  currentBgmKey = trackKey;
+  bgmPlayer.pause();
+  bgmPlayer.src = targetSrc;
+  bgmPlayer.currentTime = 0;
+  bgmPlayer.load();
+  startBgmPlayback();
 }
 
 function resolveDesiredBgmKey() {
@@ -112,15 +126,16 @@ function syncBgmWithGameState() {
 }
 
 function unlockBgmOnInteraction() {
-  if (currentBgmKey && bgmPlayer.paused) {
-    bgmPlayer.play().catch(() => {});
-  } else {
+  if (!currentBgmKey) {
     syncBgmWithGameState();
+  } else if (bgmPlayer.paused) {
+    startBgmPlayback();
   }
 }
 
-window.addEventListener('pointerdown', unlockBgmOnInteraction, { passive: true });
-window.addEventListener('keydown', unlockBgmOnInteraction, { passive: true });
+['pointerdown', 'touchstart', 'keydown', 'click'].forEach((ev) => {
+  window.addEventListener(ev, unlockBgmOnInteraction, { passive: true });
+});
 
 // ============================================================================
 // KONFIGURASI & SLICER SPRITE SHEET (WALK / RUN / PUNCH + COLOR SHIFT)
