@@ -582,7 +582,6 @@ function drawCardPanels(state) {
     return;
   }
 
-  // Mode vertikal: setiap kartu dipetakan melalui titik pusat dunianya ke ruang pandang 760x2200
   const pw = 185;
   const ph = 112;
   state.panels.forEach((pn, idx) => {
@@ -1164,6 +1163,138 @@ document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
 document.getElementById('btn-dash').addEventListener('touchend', () => {
   input.dash = false; sendInput();
 });
+
+// ============================================================================
+// ANALOG ARAH SENTUH (VIRTUAL JOYSTICK MODE PONSEL)
+// ============================================================================
+const analogState = {
+  active: false,
+  touchId: null,
+  originX: 0,
+  originY: 0,
+  knobX: 0,
+  knobY: 0,
+  maxRadius: 54
+};
+
+function clearDirectionalInputs() {
+  input.up = false;
+  input.down = false;
+  input.left = false;
+  input.right = false;
+}
+
+function updateAnalogDirection(dx, dy) {
+  clearDirectionalInputs();
+  const dist = Math.hypot(dx, dy);
+  const deadzone = 12;
+  if (dist < deadzone) {
+    sendInput();
+    return;
+  }
+
+  let nx = dx / dist;
+  let ny = dy / dist;
+
+  if (isVerticalLayout()) {
+    const worldX = -ny;
+    const worldY = nx;
+    nx = worldX;
+    ny = worldY;
+  }
+
+  const threshold = 0.32;
+  if (nx < -threshold) input.left = true;
+  if (nx > threshold) input.right = true;
+  if (ny < -threshold) input.up = true;
+  if (ny > threshold) input.down = true;
+  sendInput();
+}
+
+canvas.addEventListener('touchstart', (e) => {
+  if (!myId || analogState.active) return;
+  for (const t of e.changedTouches) {
+    if (t.clientX < canvas.width * 0.52 && t.clientY > canvas.height * 0.35) {
+      e.preventDefault();
+      analogState.active = true;
+      analogState.touchId = t.identifier;
+      analogState.originX = t.clientX;
+      analogState.originY = t.clientY;
+      analogState.knobX = t.clientX;
+      analogState.knobY = t.clientY;
+      updateAnalogDirection(0, 0);
+      break;
+    }
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  if (!analogState.active) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === analogState.touchId) {
+      e.preventDefault();
+      const rawDx = t.clientX - analogState.originX;
+      const rawDy = t.clientY - analogState.originY;
+      const dist = Math.hypot(rawDx, rawDy);
+      const clamped = Math.min(dist, analogState.maxRadius);
+      const angle = Math.atan2(rawDy, rawDx);
+
+      analogState.knobX = analogState.originX + Math.cos(angle) * clamped;
+      analogState.knobY = analogState.originY + Math.sin(angle) * clamped;
+      updateAnalogDirection(rawDx, rawDy);
+      break;
+    }
+  }
+}, { passive: false });
+
+function releaseAnalog(e) {
+  if (!analogState.active) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === analogState.touchId) {
+      analogState.active = false;
+      analogState.touchId = null;
+      clearDirectionalInputs();
+      sendInput();
+      break;
+    }
+  }
+}
+
+canvas.addEventListener('touchend', releaseAnalog);
+canvas.addEventListener('touchcancel', releaseAnalog);
+
+function drawTouchAnalog() {
+  if (!myId) return;
+  const showHint = isVerticalLayout() || ('ontouchstart' in window);
+  if (!showHint && !analogState.active) return;
+
+  const baseX = analogState.active ? analogState.originX : 105;
+  const baseY = analogState.active ? analogState.originY : Math.max(150, canvas.height - 135);
+  const knobX = analogState.active ? analogState.knobX : baseX;
+  const knobY = analogState.active ? analogState.knobY : baseY;
+
+  ctx.save();
+  ctx.globalAlpha = analogState.active ? 0.85 : 0.42;
+
+  ctx.fillStyle = '#1D2D44';
+  ctx.beginPath();
+  ctx.arc(baseX, baseY, analogState.maxRadius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#FFCA3A';
+  ctx.stroke();
+
+  ctx.globalAlpha = analogState.active ? 0.95 : 0.65;
+  ctx.fillStyle = '#FFCA3A';
+  ctx.beginPath();
+  ctx.arc(knobX, knobY, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#1D2D44';
+  ctx.stroke();
+
+  ctx.restore();
+}
 
 playBotBtn.addEventListener('click', () => {
   const nameVal = playerNameInput.value.trim() || 'Player';
@@ -1760,6 +1891,7 @@ function loop(now) {
 
   updateAndDrawParticles(dt);
   drawPodiumSideWalkers(dt);
+  drawTouchAnalog();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
