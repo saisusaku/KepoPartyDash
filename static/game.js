@@ -329,13 +329,32 @@ function updatePlayerMarkerBadge(meEnt) {
   if (meEnt) {
     playerMarkerBadge.style.display = 'flex';
     const elimTag = meEnt.eliminated ? ' · TERELIMINASI' : '';
+    const finTag = isRound1Finished(meEnt) ? ' · FINISH' : '';
     const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
     const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
-    txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${holdTag}`;
+    txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
   } else {
     playerMarkerBadge.style.display = 'flex';
     txtEl.textContent = `KAMU: ${myNameFallback}`;
   }
+}
+
+// Cek apakah karakter sudah finish di Ronde 1 (tidak boleh bergerak lagi)
+function isRound1Finished(ent) {
+  if (!ent) return false;
+  const isMode1 = serverState && serverState.modeIndex === 1;
+  const markedFinished = Boolean(
+    ent.finished ||
+    ent.hasFinished ||
+    ent.isFinished ||
+    ent.finishRank ||
+    ent.rank
+  );
+  if (isMode1 && markedFinished) return true;
+  if (isMode1 && typeof ent.x === 'number' && ent.x >= (world.finishPos || 1980) + 12 && ent.finished !== false) {
+    return Boolean(ent.finished || ent.hasFinished);
+  }
+  return false;
 }
 
 // Map selalu menggunakan tata letak desktop (horizontal 2200x760)
@@ -805,6 +824,20 @@ resizeCanvas();
 
 const input = { up: false, down: false, left: false, right: false, jump: false, dash: false, punch: false };
 
+function clearDirectionalInputs() {
+  input.up = false;
+  input.down = false;
+  input.left = false;
+  input.right = false;
+}
+
+function clearAllInputs() {
+  clearDirectionalInputs();
+  input.jump = false;
+  input.dash = false;
+  input.punch = false;
+}
+
 function sendWs(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(obj));
@@ -812,12 +845,22 @@ function sendWs(obj) {
 }
 
 function sendInput() {
-  if (myId) {
+  if (!myId) return;
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) {
+    clearAllInputs();
     sendWs({ type: 'input', ...input });
+    return;
   }
+  sendWs({ type: 'input', ...input });
 }
 
 function applyDirectionalKey(dir, pressed) {
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) {
+    clearDirectionalInputs();
+    return;
+  }
   input[dir] = pressed;
 }
 
@@ -986,7 +1029,7 @@ function handleState(state) {
     const meEntity = state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
       spawnParticles(item);
-      if (meEntity && (item.type === 'hit' || item.type === 'thrown')) {
+      if (meEntity && !isRound1Finished(meEntity) && (item.type === 'hit' || item.type === 'thrown')) {
         const distToMe = Math.hypot((item.x || 0) - (meEntity.x || 0), (item.y || 0) - (meEntity.y || 0));
         if (distToMe <= 70) {
           triggerHitOrThrownShake(8);
@@ -1044,13 +1087,14 @@ function handleState(state) {
       };
     } else {
       const re = renderEntities[ent.id];
-      const startedPunch = Boolean(ent.punchAnimTimer) && !re.punchActive;
+      const finishedR1 = isRound1Finished(ent);
+      const startedPunch = !finishedR1 && Boolean(ent.punchAnimTimer) && !re.punchActive;
       if (startedPunch) {
         re.punchProgress = 1.0;
       }
-      re.punchActive = Boolean(ent.punchAnimTimer);
+      re.punchActive = finishedR1 ? false : Boolean(ent.punchAnimTimer);
 
-      if (isPlayerMe(ent)) {
+      if (isPlayerMe(ent) && !finishedR1) {
         const prevSpeed = Math.hypot(re.vx || 0, re.vy || 0);
         const currSpeed = Math.hypot(ent.vx || 0, ent.vy || 0);
         const gotSlipped = Boolean(ent.slipTimer) && !re.slipTimer;
@@ -1066,12 +1110,22 @@ function handleState(state) {
         re.hueShift = pickUniquePlayerHue(ent);
       }
       Object.assign(re, ent);
+      if (finishedR1) {
+        re.vx = 0;
+        re.vy = 0;
+        re.vz = 0;
+        re.punchProgress = 0;
+        re.punchAnimTimer = 0;
+      }
     }
 
     if (isPlayerMe(ent)) {
       hudScore.textContent = ent.score;
       const pct = Math.max(0, Math.min(100, ((1.6 - ent.dashCooldown) / 1.6) * 100));
       dashFill.style.width = `${pct}%`;
+      if (isRound1Finished(ent)) {
+        clearAllInputs();
+      }
     }
   }
 
@@ -1082,7 +1136,7 @@ function handleState(state) {
 
 function triggerPunchVisual() {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (meEnt && !meEnt.eliminated) {
+  if (meEnt && !meEnt.eliminated && !isRound1Finished(meEnt)) {
     const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
     if (!holdingBall) {
       meEnt.punchProgress = 1.0;
@@ -1098,6 +1152,11 @@ window.addEventListener('keydown', (e) => {
   if (meEnt && meEnt.eliminated) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
+  }
+
+  if (isRound1Finished(meEnt)) {
+    clearAllInputs();
+    return;
   }
 
   let changed = false;
@@ -1136,6 +1195,8 @@ window.addEventListener('keyup', (e) => {
 
 document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
   e.preventDefault();
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) return;
   input.punch = true;
   sendInput();
   triggerPunchVisual();
@@ -1145,14 +1206,20 @@ document.getElementById('btn-punch').addEventListener('touchend', () => {
 });
 
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
-  e.preventDefault(); input.jump = true; sendInput();
+  e.preventDefault();
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) return;
+  input.jump = true; sendInput();
 });
 document.getElementById('btn-jump').addEventListener('touchend', () => {
   input.jump = false; sendInput();
 });
 
 document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
-  e.preventDefault(); input.dash = true; sendInput();
+  e.preventDefault();
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) return;
+  input.dash = true; sendInput();
 });
 document.getElementById('btn-dash').addEventListener('touchend', () => {
   input.dash = false; sendInput();
@@ -1171,14 +1238,14 @@ const analogState = {
   maxRadius: 54
 };
 
-function clearDirectionalInputs() {
-  input.up = false;
-  input.down = false;
-  input.left = false;
-  input.right = false;
-}
-
 function updateAnalogDirection(dx, dy) {
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) {
+    clearAllInputs();
+    sendInput();
+    return;
+  }
+
   clearDirectionalInputs();
   const dist = Math.hypot(dx, dy);
   const deadzone = 12;
@@ -1200,6 +1267,9 @@ function updateAnalogDirection(dx, dy) {
 
 canvas.addEventListener('touchstart', (e) => {
   if (!myId || analogState.active) return;
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) return;
+
   for (const t of e.changedTouches) {
     if (t.clientX < canvas.width * 0.52 && t.clientY > canvas.height * 0.35) {
       e.preventDefault();
@@ -1252,6 +1322,9 @@ canvas.addEventListener('touchcancel', releaseAnalog);
 
 function drawTouchAnalog() {
   if (!myId) return;
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  if (isRound1Finished(meEnt)) return;
+
   const showHint = ('ontouchstart' in window) || canvas.width < 820;
   if (!showHint && !analogState.active) return;
 
@@ -1544,18 +1617,30 @@ function drawObstaclesAndBalls(dt) {
 function drawCharacter(ent, dt) {
   if (ent.eliminated) return;
 
-  ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
-  ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
-  ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
+  const finishedR1 = isRound1Finished(ent);
+  if (finishedR1) {
+    ent.vx = 0;
+    ent.vy = 0;
+    ent.vz = 0;
+    ent.punchProgress = 0;
+    ent.punchAnimTimer = 0;
+    ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 14);
+    ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 14);
+    ent.rz += ((ent.z || 0) - ent.rz) * Math.min(1, dt * 20);
+  } else {
+    ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
+    ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
+    ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
+  }
 
   if (ent.punchProgress > 0) {
     ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
   }
 
-  const speed = Math.hypot(ent.vx || 0, ent.vy || 0);
-  const isPunching = ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer);
-  const isRunning = speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15);
-  const isWalking = speed > 15;
+  const speed = finishedR1 ? 0 : Math.hypot(ent.vx || 0, ent.vy || 0);
+  const isPunching = !finishedR1 && (ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer));
+  const isRunning = !finishedR1 && (speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15));
+  const isWalking = !finishedR1 && speed > 15;
 
   let animState = 'walk';
   let animFps = 8;
@@ -1570,10 +1655,14 @@ function drawCharacter(ent, dt) {
     animFps = 10;
   } else {
     animState = 'walk';
-    animFps = 3;
+    animFps = 0;
   }
 
-  ent.animTimer = (ent.animTimer || 0) + dt * animFps;
+  if (animFps > 0) {
+    ent.animTimer = (ent.animTimer || 0) + dt * animFps;
+  } else if (finishedR1) {
+    ent.animTimer = 0;
+  }
 
   let frameIndex = Math.floor(ent.animTimer);
   if (isPunching && spriteBank.punch.length > 0) {
@@ -1617,7 +1706,7 @@ function drawCharacter(ent, dt) {
 
   const spriteFrame = getTintedSpriteFrame(animState, frameIndex, ent.hueShift || 0);
   const targetHeight = 66;
-  const movingLeft = (ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10);
+  const movingLeft = !finishedR1 && ((ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10));
   const dirSign = movingLeft ? -1 : 1;
   const lungeX = isPunching ? Math.sin(ent.punchProgress * Math.PI) * 10 * dirSign : 0;
 
@@ -1658,7 +1747,7 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
-  if (ent.slipTimer) {
+  if (ent.slipTimer && !finishedR1) {
     ctx.strokeStyle = '#00F5D4';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -1686,8 +1775,9 @@ function drawCharacter(ent, dt) {
   ctx.textAlign = 'center';
   const prefix = ent.isAdmin ? '[ADMIN] ' : '';
   const suffix = isMe ? ' (KAMU)' : '';
-  const slipTag = ent.slipTimer ? ' [TERPLESET]' : '';
-  const label = `${prefix}${ent.name}${suffix}${slipTag} · ${ent.score}p`;
+  const finTag = finishedR1 ? ' [FINISH]' : '';
+  const slipTag = (ent.slipTimer && !finishedR1) ? ' [TERPLESET]' : '';
+  const label = `${prefix}${ent.name}${suffix}${finTag}${slipTag} · ${ent.score}p`;
 
   if (isMe) {
     const textW = ctx.measureText(label).width + 16;
@@ -1698,10 +1788,10 @@ function drawCharacter(ent, dt) {
   ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#1D2D44';
   ctx.strokeText(label, 0, topHeadY);
-  ctx.fillStyle = ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
+  ctx.fillStyle = finishedR1 ? '#8AC926' : (ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF'));
   ctx.fillText(label, 0, topHeadY);
 
-  if (ent.idleWarning) {
+  if (ent.idleWarning && !finishedR1) {
     ctx.fillStyle = '#FF595E';
     ctx.strokeText('GERAK! AFK!', 0, topHeadY - 18);
     ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
