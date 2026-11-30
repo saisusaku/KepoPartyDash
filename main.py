@@ -31,6 +31,16 @@ WORLD = {
     "trackMax": 645,
 }
 
+# Batas area 12 panel (4 kolom x 3 baris):
+# start_x = (2200 - (4*250 + 3*32)) / 2 = 552.0 -> end_x = 552 + 1096 = 1648.0
+# start_y = 228.0 -> end_y = 228 + (3*125 + 2*22) = 228 + 419 = 647.0
+CARD_AREA_BOUNDS = {
+    "minX": 552.0,
+    "maxX": 1648.0,
+    "minY": 228.0,
+    "maxY": 647.0,
+}
+
 ICONS = [
     "AWAN",
     "PETIR",
@@ -76,6 +86,40 @@ def make_random_ball(ball_id: str) -> dict:
     }
 
 
+def clamp_to_card_area(ent: dict) -> None:
+    rad = float(ent.get("radius", 20.0))
+    min_x = CARD_AREA_BOUNDS["minX"] + rad
+    max_x = CARD_AREA_BOUNDS["maxX"] - rad
+    min_y = CARD_AREA_BOUNDS["minY"] + rad
+    max_y = CARD_AREA_BOUNDS["maxY"] - rad
+
+    if ent["x"] < min_x:
+        ent["x"] = min_x
+        if ent["vx"] < 0:
+            ent["vx"] = 0.0
+        if ent["knockVx"] < 0:
+            ent["knockVx"] = 0.0
+    elif ent["x"] > max_x:
+        ent["x"] = max_x
+        if ent["vx"] > 0:
+            ent["vx"] = 0.0
+        if ent["knockVx"] > 0:
+            ent["knockVx"] = 0.0
+
+    if ent["y"] < min_y:
+        ent["y"] = min_y
+        if ent["vy"] < 0:
+            ent["vy"] = 0.0
+        if ent["knockVy"] < 0:
+            ent["knockVy"] = 0.0
+    elif ent["y"] > max_y:
+        ent["y"] = max_y
+        if ent["vy"] > 0:
+            ent["vy"] = 0.0
+        if ent["knockVy"] > 0:
+            ent["knockVy"] = 0.0
+
+
 class GameRoom:
     def __init__(self, room_code: str, room_name: str, is_bot_mode: bool = False, host_id: str | None = None) -> None:
         self.room_code = room_code
@@ -110,6 +154,7 @@ class GameRoom:
         self.card_phase: str = "SHUFFLE"  # SHUFFLE (lihat 20s) | SEARCH_5S (cari 10s)
         self.card_timer: float = CARD_PREVIEW_DURATION
         self.tv_big = {"x": 860.0, "y": 112.0, "w": 480.0, "h": 92.0}
+        self.card_bounds = CARD_AREA_BOUNDS
 
         # Ronde 4
         self.shrink_margin = 0.0
@@ -147,17 +192,24 @@ class GameRoom:
         pw, ph = 250.0, 125.0
         gap_x, gap_y = 32.0, 22.0
         total_w = cols * pw + (cols - 1) * gap_x
+        total_h = rows * ph + (rows - 1) * gap_y
         start_x = (WORLD["width"] - total_w) * 0.5
         start_y = 228.0
+
+        self.card_bounds = {
+            "minX": round(start_x, 1),
+            "maxX": round(start_x + total_w, 1),
+            "minY": round(start_y, 1),
+            "maxY": round(start_y + total_h, 1),
+        }
 
         slots = []
         for r in range(rows):
             for c in range(cols):
                 slots.append((
-                    start_x + c * (pw + gap_x) + random.uniform(-8.0, 8.0),
-                    start_y + r * (ph + gap_y) + random.uniform(-5.0, 5.0),
+                    start_x + c * (pw + gap_x),
+                    start_y + r * (ph + gap_y),
                 ))
-        random.shuffle(slots)
 
         # Saat fase lihat gambar (20 detik), kartu TERLIHAT (flipped = False)
         self.panels = []
@@ -247,8 +299,10 @@ class GameRoom:
             start_x = 1100.0 + math.cos(ang) * 260.0
             lane_y = 380.0 + math.sin(ang) * 170.0
         elif self.mode_index == 3:
-            start_x = 760.0 + (idx % 4) * 230.0
-            lane_y = 290.0 + (idx % 3) * 135.0
+            cols_x = [680.0, 960.0, 1240.0, 1520.0]
+            rows_y = [290.0, 435.0, 580.0]
+            start_x = cols_x[idx % len(cols_x)]
+            lane_y = rows_y[(idx // len(cols_x)) % len(rows_y)]
 
         return {
             "id": ent_id,
@@ -497,6 +551,9 @@ def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
                     b["y"] += ny * overlap
                     b["knockVx"] += nx * 175.0
                     b["knockVy"] += ny * 175.0
+                if r.mode_index == 3:
+                    clamp_to_card_area(a)
+                    clamp_to_card_area(b)
 
 
 def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
@@ -550,8 +607,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                         if math.hypot(other["x"] - bot["x"], other["y"] - bot["y"]) < 52.0 and bot["punchCooldown"] <= 0.0 and random.random() < 0.14:
                             bot["input"]["punch"] = True
         else:
-            tx = 1100.0 + math.sin(time.monotonic() * 1.5 + bot["aiSeed"]) * 260.0
-            ty = 380.0 + math.cos(time.monotonic() * 1.3 + bot["aiSeed"]) * 120.0
+            tx = 1100.0 + math.sin(time.monotonic() * 1.5 + bot["aiSeed"]) * 340.0
+            ty = 435.0 + math.cos(time.monotonic() * 1.3 + bot["aiSeed"]) * 120.0
 
     elif r.mode_index == 4:
         others = [e for e in all_entities if e["id"] != bot["id"] and not e["eliminated"]]
@@ -679,6 +736,9 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
     ent["y"] += (ent["vy"] + ent["knockVy"]) * DT
     ent["x"] = max(40.0, min(WORLD["width"] - 40.0, ent["x"]))
 
+    if r.mode_index == 3:
+        clamp_to_card_area(ent)
+
     if r.mode_index == 1:
         for sw in r.sweepers:
             if ent["z"] > 24.0:
@@ -731,7 +791,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 eliminate_entity(r, ent, None)
                 return
 
-    if r.mode_index in (1, 2, 3):
+    if r.mode_index in (1, 2):
         if (ent["y"] < WORLD["trackMin"] or ent["y"] > WORLD["trackMax"]) and ent["z"] == 0.0:
             if r.mode_index == 1:
                 respawn_race_entity(r, ent)
@@ -988,6 +1048,7 @@ async def room_loop(r: GameRoom) -> None:
             "balls": r.balls,
             "basket": r.basket,
             "panels": r.panels,
+            "cardBounds": r.card_bounds,
             "targetIcon": r.target_icon,
             "cardRound": r.card_round,
             "maxCardRounds": r.max_card_rounds,
