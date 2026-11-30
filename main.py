@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-ROUND_DURATION = 60.0
+ROUND_DURATION = 120.0
 TICK_RATE = 20
 DT = 1.0 / TICK_RATE
 MAX_ENTITIES = 10
@@ -55,6 +55,9 @@ PALETTE = [
 ]
 
 BOT_NAMES = ["BudiBot", "Kiko", "Mochi", "Taro", "Neko", "Boba", "Piko", "Zuzu", "Koko", "Lulu"]
+
+CARD_PREVIEW_DURATION = 20.0
+CARD_SEARCH_DURATION = 10.0
 
 
 def make_random_ball(ball_id: str) -> dict:
@@ -99,13 +102,13 @@ class GameRoom:
         self.balls: List[dict] = []
         self.basket = {"x": 1820.0, "y": 380.0, "r": 76.0}
 
-        # Ronde 3: 5 kali putaran kartu; saat mengacak TERLIHAT, saat mencari 5 detik TERTUTUP (tiap gambar ada 2 platform)
+        # Ronde 3: lihat gambar 20 detik, lalu mencari 10 detik (tiap gambar ada 2 platform)
         self.panels: List[dict] = []
         self.target_icon: str = ""
         self.card_round: int = 0
         self.max_card_rounds: int = 5
-        self.card_phase: str = "SHUFFLE"  # SHUFFLE (terlihat) | SEARCH_5S (tertutup 5 detik)
-        self.card_timer: float = 2.4
+        self.card_phase: str = "SHUFFLE"  # SHUFFLE (lihat 20s) | SEARCH_5S (cari 10s)
+        self.card_timer: float = CARD_PREVIEW_DURATION
         self.tv_big = {"x": 860.0, "y": 112.0, "w": 480.0, "h": 92.0}
 
         # Ronde 4
@@ -132,7 +135,7 @@ class GameRoom:
     def deal_card_round(self, round_num: int) -> None:
         self.card_round = round_num
         self.card_phase = "SHUFFLE"
-        self.card_timer = 2.4
+        self.card_timer = CARD_PREVIEW_DURATION
 
         chosen_icons = random.sample(ICONS, 6)
         self.target_icon = random.choice(chosen_icons)
@@ -156,7 +159,7 @@ class GameRoom:
                 ))
         random.shuffle(slots)
 
-        # Saat mengacak, kartu TERLIHAT (flipped = False)
+        # Saat fase lihat gambar (20 detik), kartu TERLIHAT (flipped = False)
         self.panels = []
         for idx, ic in enumerate(pair_icons):
             px, py = slots[idx]
@@ -172,9 +175,9 @@ class GameRoom:
             })
 
     def start_card_search_phase(self) -> None:
-        # Saat mencari kartu, platform TERTUTUP (flipped = True) selama 5 detik
+        # Saat fase mencari kartu (10 detik), platform TERTUTUP (flipped = True)
         self.card_phase = "SEARCH_5S"
-        self.card_timer = 5.0
+        self.card_timer = CARD_SEARCH_DURATION
         for pn in self.panels:
             pn["flipped"] = True
 
@@ -203,7 +206,7 @@ class GameRoom:
         self.target_icon = ""
         self.card_round = 0
         self.card_phase = "SHUFFLE"
-        self.card_timer = 2.4
+        self.card_timer = CARD_PREVIEW_DURATION
         self.shrink_margin = 0.0
         self.winner_name = None
         self.standings = []
@@ -416,6 +419,8 @@ def throw_held_ball(r: GameRoom, holder: dict, ball: dict) -> None:
 def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
     if attacker["punchCooldown"] > 0.0 or attacker["eliminated"]:
         return
+    if r.mode_index == 1 and attacker["finished"]:
+        return
 
     if r.mode_index == 2:
         held_ball = next((b for b in r.balls if not b["scored"] and b.get("holderId") == attacker["id"]), None)
@@ -431,6 +436,8 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
     reach = 64.0
     for target in all_entities:
         if target["id"] == attacker["id"] or target["eliminated"]:
+            continue
+        if r.mode_index == 1 and target["finished"]:
             continue
         if abs(target["z"] - attacker["z"]) > 28.0:
             continue
@@ -480,16 +487,16 @@ def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
                 nx = dx / dist
                 ny = dy / dist
                 overlap = (min_dist - dist) * 0.5
-                a["x"] -= nx * overlap
-                a["y"] -= ny * overlap
-                b["x"] += nx * overlap
-                b["y"] += ny * overlap
-
-                bounce_impulse = 175.0
-                a["knockVx"] -= nx * bounce_impulse
-                a["knockVy"] -= ny * bounce_impulse
-                b["knockVx"] += nx * bounce_impulse
-                b["knockVy"] += ny * bounce_impulse
+                if not (r.mode_index == 1 and a["finished"]):
+                    a["x"] -= nx * overlap
+                    a["y"] -= ny * overlap
+                    a["knockVx"] -= nx * 175.0
+                    a["knockVy"] -= ny * 175.0
+                if not (r.mode_index == 1 and b["finished"]):
+                    b["x"] += nx * overlap
+                    b["y"] += ny * overlap
+                    b["knockVx"] += nx * 175.0
+                    b["knockVy"] += ny * 175.0
 
 
 def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
@@ -572,6 +579,20 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
     if ent["eliminated"]:
         return
 
+    # Di Ronde 1, karakter yang sudah finish tidak boleh bergerak atau melakukan aksi lagi
+    if r.mode_index == 1 and ent["finished"]:
+        ent["vx"] = 0.0
+        ent["vy"] = 0.0
+        ent["vz"] = 0.0
+        ent["z"] = 0.0
+        ent["knockVx"] = 0.0
+        ent["knockVy"] = 0.0
+        ent["slipTimer"] = 0.0
+        ent["stunTimer"] = 0.0
+        ent["dashTimer"] = 0.0
+        ent["punchAnimTimer"] = 0.0
+        return
+
     if ent["isBot"]:
         update_bot_ai(r, ent, all_entities)
 
@@ -634,7 +655,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         inp["punch"] = False
 
     ctrl_factor = 0.25 if ent["slipTimer"] > 0.0 else 1.0
-    max_speed = 185.0 if ent["finished"] else 275.0
+    max_speed = 275.0
     accel = 420.0 if ent["slipTimer"] > 0.0 else 1800.0
     blend = min(1.0, accel * DT / max_speed)
     ent["vx"] += (move_x * max_speed * ctrl_factor - ent["vx"]) * blend
@@ -719,6 +740,11 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
 
     if r.mode_index == 1 and r.phase == "PLAYING" and ent["x"] >= WORLD["finishPos"] and not ent["finished"]:
         ent["finished"] = True
+        ent["vx"] = 0.0
+        ent["vy"] = 0.0
+        ent["knockVx"] = 0.0
+        ent["knockVy"] = 0.0
+        ent["input"] = {"up": False, "down": False, "left": False, "right": False, "jump": False, "dash": False, "punch": False}
         ent["score"] += 1000
         r.emit_fx("finish", ent["x"], ent["y"], "#FFCA3A")
 
@@ -1105,7 +1131,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p:
+                if p and not (current_room.mode_index == 1 and p.get("finished")):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
