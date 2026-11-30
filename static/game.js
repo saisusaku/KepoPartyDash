@@ -571,10 +571,13 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
 function drawCardClueBanner(state) {
   if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING') return;
 
-  const tw = Math.min(480, Math.max(300, canvas.width - 44));
-  const th = 76;
+  const isCompact = canvas.width < 820;
+  const tw = isCompact
+    ? Math.min(360, canvas.width - 28)
+    : Math.min(480, Math.max(300, canvas.width - 44));
+  const th = isCompact ? 64 : 76;
   const tx = (canvas.width - tw) * 0.5;
-  const ty = 58;
+  const ty = isCompact ? 116 : 58;
 
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -591,25 +594,29 @@ function drawCardClueBanner(state) {
   ctx.stroke();
 
   if (state.cardPhase === 'SEARCH_5S' && state.targetIcon) {
-    drawIconArt(ctx, state.targetIcon, tx + 44, ty + th * 0.5, 38);
+    const iconSize = isCompact ? 30 : 38;
+    const iconX = tx + (isCompact ? 34 : 44);
+    const textX = tx + (isCompact ? 62 : 82);
+
+    drawIconArt(ctx, state.targetIcon, iconX, ty + th * 0.5, iconSize);
 
     ctx.fillStyle = '#FFCA3A';
-    ctx.font = '900 17px Segoe UI, sans-serif';
+    ctx.font = isCompact ? '900 13.5px Segoe UI, sans-serif' : '900 17px Segoe UI, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 82, ty + 30);
+    ctx.fillText(`CARI: ${state.targetIcon} (2 LOKASI)`, textX, ty + (isCompact ? 26 : 30));
 
     ctx.fillStyle = '#00F5D4';
-    ctx.font = '800 13px Segoe UI, sans-serif';
-    ctx.fillText(`WAKTU MENCARI (10s) · SISA: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 82, ty + 54);
+    ctx.font = isCompact ? '800 11.5px Segoe UI, sans-serif' : '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`WAKTU MENCARI · SISA: ${Number(state.cardTimer || 0).toFixed(1)}s`, textX, ty + (isCompact ? 46 : 54));
   } else {
     ctx.fillStyle = '#FFCA3A';
-    ctx.font = '900 16px Segoe UI, sans-serif';
+    ctx.font = isCompact ? '900 13.5px Segoe UI, sans-serif' : '900 16px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`HAFALKAN GAMBAR KARTU (${state.cardRound || 1}/${state.maxCardRounds || 5})`, tx + tw * 0.5, ty + 30);
+    ctx.fillText(`HAFALKAN GAMBAR KARTU (${state.cardRound || 1}/${state.maxCardRounds || 5})`, tx + tw * 0.5, ty + (isCompact ? 26 : 30));
 
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '800 13px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 54);
+    ctx.font = isCompact ? '800 11.5px Segoe UI, sans-serif' : '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + (isCompact ? 46 : 54));
   }
 
   ctx.restore();
@@ -1081,6 +1088,13 @@ function handleState(state) {
     ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
     : state.modeName;
   hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
+
+  if (canvas.width < 820 && state.modeIndex === 3 && state.phase === 'PLAYING') {
+    onlinePanel.classList.add('hidden');
+  } else if (myId) {
+    onlinePanel.classList.remove('hidden');
+  }
+
   renderOnlinePlayers(state.onlinePlayers);
   renderLobby(state);
   renderSequenceHud(state);
