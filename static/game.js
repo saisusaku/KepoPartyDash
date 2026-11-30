@@ -54,6 +54,75 @@ const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 
 // ============================================================================
+// SISTEM MUSIK LOOPING (BGM) DARI /static/
+// ============================================================================
+const BGM_TRACKS = {
+  menu: '/static/menuutama.wav',
+  stage1: '/static/stage1.wav',
+  stage2: '/static/stage2.wav',
+  stage3: '/static/stage3.wav',
+  stage4: '/static/stage4.wav'
+};
+
+const bgmPlayer = new Audio();
+bgmPlayer.loop = true;
+bgmPlayer.preload = 'auto';
+bgmPlayer.volume = 0.45;
+let currentBgmKey = null;
+
+function setBgmTrack(trackKey) {
+  const targetSrc = BGM_TRACKS[trackKey];
+  if (!targetSrc) return;
+
+  if (currentBgmKey === trackKey && !bgmPlayer.paused) {
+    return;
+  }
+
+  if (currentBgmKey !== trackKey) {
+    currentBgmKey = trackKey;
+    bgmPlayer.src = targetSrc;
+    bgmPlayer.currentTime = 0;
+  }
+
+  const playPromise = bgmPlayer.play();
+  if (playPromise && typeof playPromise.catch === 'function') {
+    playPromise.catch(() => {
+      // Menunggu interaksi pengguna jika autoplay diblokir browser
+    });
+  }
+}
+
+function resolveDesiredBgmKey() {
+  if (!myId || !serverState) {
+    return 'menu';
+  }
+  if (serverState.phase === 'LOBBY') {
+    return 'menu';
+  }
+  const modeNum = Number(serverState.modeIndex);
+  if (modeNum === 1) return 'stage1';
+  if (modeNum === 2) return 'stage2';
+  if (modeNum === 3) return 'stage3';
+  if (modeNum === 4) return 'stage4';
+  return 'menu';
+}
+
+function syncBgmWithGameState() {
+  setBgmTrack(resolveDesiredBgmKey());
+}
+
+function unlockBgmOnInteraction() {
+  if (currentBgmKey && bgmPlayer.paused) {
+    bgmPlayer.play().catch(() => {});
+  } else {
+    syncBgmWithGameState();
+  }
+}
+
+window.addEventListener('pointerdown', unlockBgmOnInteraction, { passive: true });
+window.addEventListener('keydown', unlockBgmOnInteraction, { passive: true });
+
+// ============================================================================
 // KONFIGURASI & SLICER SPRITE SHEET (WALK / RUN / PUNCH + COLOR SHIFT)
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
@@ -263,6 +332,9 @@ let particles = [];
 let camera = { x: 0, y: 0, zoom: 1, shake: 0 };
 let animClock = 0;
 
+// Mulai BGM menu utama sejak awal
+setBgmTrack('menu');
+
 const backToMenuBtn = document.createElement('button');
 backToMenuBtn.id = 'back-to-menu-btn';
 backToMenuBtn.type = 'button';
@@ -300,6 +372,7 @@ function returnToMainMenu() {
   mobileControls.classList.add('hidden');
   playerMarkerBadge.style.display = 'none';
   joinScreen.classList.remove('hidden');
+  setBgmTrack('menu');
   sendWs({ type: 'list_rooms' });
 }
 
@@ -1013,6 +1086,7 @@ function connectSocket() {
       } else {
         fullmapBtn.classList.add('hidden');
       }
+      syncBgmWithGameState();
     } else if (msg.type === 'state') {
       handleState(msg);
     }
@@ -1084,6 +1158,8 @@ function syncBallsState(ballsArr) {
 
 function handleState(state) {
   serverState = state;
+  syncBgmWithGameState();
+
   hudMode.textContent = state.phase === 'LOBBY'
     ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
     : state.modeName;
