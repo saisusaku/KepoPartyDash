@@ -29,7 +29,6 @@ const hudTimer = document.getElementById('hud-timer');
 const orientBtn = document.getElementById('orient-btn');
 const fullmapBtn = document.getElementById('fullmap-btn');
 
-// Sembunyikan tombol ganti orientasi potrait bila ada di HTML
 if (orientBtn) {
   orientBtn.style.display = 'none';
   orientBtn.classList.add('hidden');
@@ -59,7 +58,6 @@ const mobileControls = document.getElementById('mobile-controls');
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
-// Palet rotasi warna kontras agar tiap player mudah dibedakan
 const PLAYER_HUE_SLOTS = [
   0,    // Warna asli (Oranye/Kuning hangat)
   195,  // Biru Cyan
@@ -336,7 +334,7 @@ function updatePlayerMarkerBadge(meEnt) {
   if (meEnt) {
     playerMarkerBadge.style.display = 'flex';
     const elimTag = meEnt.eliminated ? ' · TERELIMINASI' : '';
-    const finTag = isRound1Finished(meEnt) ? ' · FINISH' : '';
+    const finTag = isRound1Finished(meEnt) ? ' · FINISH (MENGHILANG)' : '';
     const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
     const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
     txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
@@ -346,9 +344,10 @@ function updatePlayerMarkerBadge(meEnt) {
   }
 }
 
-// Cek apakah karakter sudah finish di Ronde 1 (tidak boleh bergerak lagi)
+// Cek apakah karakter sudah finish di Ronde 1 (menghilang dari arena & tidak punya collision lagi)
 function isRound1Finished(ent) {
   if (!ent) return false;
+  if (ent.hiddenAfterFinish) return true;
   const isMode1 = serverState && serverState.modeIndex === 1;
   const markedFinished = Boolean(
     ent.finished ||
@@ -397,7 +396,6 @@ function clampEntityToRound3Bounds(ent, state) {
   ent.ry = Math.max(b.minY + rad, Math.min(b.maxY - rad, ent.ry));
 }
 
-// Map selalu menggunakan tata letak desktop (horizontal 2200x760)
 function isVerticalLayout() {
   return false;
 }
@@ -426,7 +424,7 @@ function isPlayerMe(ent) {
 }
 
 function getSpectatableEntities() {
-  return Object.values(renderEntities).filter(e => !e.eliminated && !isPlayerMe(e));
+  return Object.values(renderEntities).filter(e => !e.eliminated && !isRound1Finished(e) && !isPlayerMe(e));
 }
 
 function cycleSpectator(delta) {
@@ -570,7 +568,6 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.restore();
 }
 
-// Banner info kartu yang dicari dibuat hover / menempel di bagian atas layar (screen-space)
 function drawCardClueBanner(state) {
   if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING') return;
 
@@ -1028,7 +1025,6 @@ fullmapBtn.addEventListener('click', () => {
   fullMapView = !fullMapView;
 });
 
-// Getaran kamera hanya dipicu saat karakter milik kita terlempar atau dipukul
 function triggerHitOrThrownShake(strength = 8) {
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
@@ -1113,13 +1109,15 @@ function handleState(state) {
 
   const activeIds = new Set();
   for (const ent of state.entities) {
+    if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
+      continue;
+    }
     if (state.modeIndex >= 2 && ent.eliminated && state.phase !== 'PODIUM') {
       continue;
     }
     activeIds.add(ent.id);
   }
 
-  // Kumpulkan hue yang sudah dipakai entitas aktif agar tiap player mendapat warna berbeda
   const usedHues = new Set(
     Object.entries(renderEntities)
       .filter(([id]) => activeIds.has(id))
@@ -1176,13 +1174,6 @@ function handleState(state) {
         re.hueShift = pickUniquePlayerHue(ent);
       }
       Object.assign(re, ent);
-      if (finishedR1) {
-        re.vx = 0;
-        re.vy = 0;
-        re.vz = 0;
-        re.punchProgress = 0;
-        re.punchAnimTimer = 0;
-      }
       clampEntityToRound3Bounds(re, state);
     }
 
@@ -1216,7 +1207,7 @@ window.addEventListener('keydown', (e) => {
   if (document.activeElement === playerNameInput || document.activeElement === roomCodeInput || document.activeElement === roomTitleInput) return;
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (meEnt && meEnt.eliminated) {
+  if (meEnt && (meEnt.eliminated || isRound1Finished(meEnt))) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
   }
@@ -1681,23 +1672,11 @@ function drawObstaclesAndBalls(dt) {
 }
 
 function drawCharacter(ent, dt) {
-  if (ent.eliminated) return;
+  if (ent.eliminated || isRound1Finished(ent)) return;
 
-  const finishedR1 = isRound1Finished(ent);
-  if (finishedR1) {
-    ent.vx = 0;
-    ent.vy = 0;
-    ent.vz = 0;
-    ent.punchProgress = 0;
-    ent.punchAnimTimer = 0;
-    ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 14);
-    ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 14);
-    ent.rz += ((ent.z || 0) - ent.rz) * Math.min(1, dt * 20);
-  } else {
-    ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
-    ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
-    ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
-  }
+  ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
+  ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
+  ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
 
   clampEntityToRound3Bounds(ent, serverState);
 
@@ -1705,10 +1684,10 @@ function drawCharacter(ent, dt) {
     ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
   }
 
-  const speed = finishedR1 ? 0 : Math.hypot(ent.vx || 0, ent.vy || 0);
-  const isPunching = !finishedR1 && (ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer));
-  const isRunning = !finishedR1 && (speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15));
-  const isWalking = !finishedR1 && speed > 15;
+  const speed = Math.hypot(ent.vx || 0, ent.vy || 0);
+  const isPunching = ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer);
+  const isRunning = speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15);
+  const isWalking = speed > 15;
 
   let animState = 'walk';
   let animFps = 8;
@@ -1728,8 +1707,6 @@ function drawCharacter(ent, dt) {
 
   if (animFps > 0) {
     ent.animTimer = (ent.animTimer || 0) + dt * animFps;
-  } else if (finishedR1) {
-    ent.animTimer = 0;
   }
 
   let frameIndex = Math.floor(ent.animTimer);
@@ -1774,7 +1751,7 @@ function drawCharacter(ent, dt) {
 
   const spriteFrame = getTintedSpriteFrame(animState, frameIndex, ent.hueShift || 0);
   const targetHeight = 66;
-  const movingLeft = !finishedR1 && ((ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10));
+  const movingLeft = (ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10);
   const dirSign = movingLeft ? -1 : 1;
   const lungeX = isPunching ? Math.sin(ent.punchProgress * Math.PI) * 10 * dirSign : 0;
 
@@ -1815,7 +1792,7 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
-  if (ent.slipTimer && !finishedR1) {
+  if (ent.slipTimer) {
     ctx.strokeStyle = '#00F5D4';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -1843,9 +1820,8 @@ function drawCharacter(ent, dt) {
   ctx.textAlign = 'center';
   const prefix = ent.isAdmin ? '[ADMIN] ' : '';
   const suffix = isMe ? ' (KAMU)' : '';
-  const finTag = finishedR1 ? ' [FINISH]' : '';
-  const slipTag = (ent.slipTimer && !finishedR1) ? ' [TERPLESET]' : '';
-  const label = `${prefix}${ent.name}${suffix}${finTag}${slipTag} · ${ent.score}p`;
+  const slipTag = ent.slipTimer ? ' [TERPLESET]' : '';
+  const label = `${prefix}${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
   if (isMe) {
     const textW = ctx.measureText(label).width + 16;
@@ -1856,10 +1832,10 @@ function drawCharacter(ent, dt) {
   ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#1D2D44';
   ctx.strokeText(label, 0, topHeadY);
-  ctx.fillStyle = finishedR1 ? '#8AC926' : (ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF'));
+  ctx.fillStyle = ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
   ctx.fillText(label, 0, topHeadY);
 
-  if (ent.idleWarning && !finishedR1) {
+  if (ent.idleWarning) {
     ctx.fillStyle = '#FF595E';
     ctx.strokeText('GERAK! AFK!', 0, topHeadY - 18);
     ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
@@ -1967,10 +1943,10 @@ function loop(now) {
     const maxCamX = Math.max(0, bounds.w - viewW);
     const maxCamY = Math.max(0, bounds.h - viewH);
 
-    const isDead = Boolean(me && me.eliminated);
+    const isDeadOrFinishedR1 = Boolean(me && (me.eliminated || isRound1Finished(me)));
     const specTargets = getSpectatableEntities();
 
-    if (isDead && specTargets.length > 0 && serverState && serverState.phase !== 'PODIUM') {
+    if (isDeadOrFinishedR1 && specTargets.length > 0 && serverState && serverState.phase !== 'PODIUM') {
       spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
@@ -1983,7 +1959,7 @@ function loop(now) {
       camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
     } else {
       spectatorBar.classList.add('hidden');
-      const followEnt = (me && !me.eliminated) ? me : specTargets[0];
+      const followEnt = (me && !me.eliminated && !isRound1Finished(me)) ? me : specTargets[0];
       if (followEnt) {
         const mPos = toViewPos(followEnt.rx, followEnt.ry);
         const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
