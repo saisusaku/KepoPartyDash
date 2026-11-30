@@ -491,13 +491,21 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.restore();
 }
 
-// Panel petunjuk target di atas arena Ronde 3
+// Panel petunjuk target di atas arena Ronde 3 (mendukung mode horizontal & vertikal)
 function drawCardClueBanner(state) {
+  const vert = isVerticalLayout();
   const tv = state.tvBig || { x: 860, y: 112, w: 480, h: 92 };
-  const tx = tv.x;
-  const ty = tv.y;
-  const tw = tv.w;
-  const th = tv.h;
+  let tx = tv.x;
+  let ty = tv.y;
+  let tw = tv.w;
+  let th = tv.h;
+
+  if (vert) {
+    tw = 540;
+    th = 104;
+    tx = (760 - tw) * 0.5;
+    ty = 260;
+  }
 
   ctx.save();
   ctx.fillStyle = '#1D2D44';
@@ -508,36 +516,123 @@ function drawCardClueBanner(state) {
   ctx.stroke();
 
   if (state.cardPhase === 'SEARCH_5S' && state.targetIcon) {
-    drawIconArt(ctx, state.targetIcon, tx + 58, ty + th * 0.5, 42);
+    drawIconArt(ctx, state.targetIcon, tx + 56, ty + th * 0.5, 42);
 
-    ctx.fillStyle = '#FFCA3A';
-    ctx.font = '900 18px Segoe UI, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 102, ty + 34);
-
-    ctx.fillStyle = '#00F5D4';
-    ctx.font = '800 14px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU TERTUTUP · SISA WAKTU: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 102, ty + 62);
-  } else {
     ctx.fillStyle = '#FFCA3A';
     ctx.font = '900 17px Segoe UI, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 96, ty + 38);
+
+    ctx.fillStyle = '#00F5D4';
+    ctx.font = '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU TERTUTUP · SISA WAKTU: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 96, ty + 68);
+  } else {
+    ctx.fillStyle = '#FFCA3A';
+    ctx.font = '900 16px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`MENGACAK KARTU ${state.cardRound || 1}/${state.maxCardRounds || 5} — INGAT GAMBARNYA!`, tx + tw * 0.5, ty + 36);
+    ctx.fillText(`MENGACAK KARTU ${state.cardRound || 1}/${state.maxCardRounds || 5} — INGAT GAMBARNYA!`, tx + tw * 0.5, ty + 40);
 
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '800 14px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU AKAN TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 64);
+    ctx.font = '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU AKAN TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 70);
   }
 
   ctx.restore();
 }
 
+// Gambar seluruh panel kartu Ronde 3 (otomatis dipetakan ke koordinat layar vertikal saat mode ponsel)
+function drawCardPanels(state) {
+  if (!state || !state.panels) return;
+  const vert = isVerticalLayout();
+
+  if (!vert) {
+    state.panels.forEach((pn, idx) => {
+      const isClosed = Boolean(pn.flipped);
+      roundRectPath(ctx, pn.x, pn.y, pn.w, pn.h, 14);
+      ctx.fillStyle = isClosed ? '#3B28CC' : '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = isClosed ? '#1D2D44' : (pn.icon === state.targetIcon ? '#8AC926' : '#FFCA3A');
+      ctx.stroke();
+
+      if (isClosed) {
+        roundRectPath(ctx, pn.x + 8, pn.y + 8, pn.w - 16, pn.h - 16, 10);
+        ctx.fillStyle = '#4361EE';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFCA3A';
+        ctx.font = '900 26px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('?', pn.x + pn.w * 0.5, pn.y + pn.h * 0.52);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.font = '800 11px Segoe UI, sans-serif';
+        ctx.fillText(`KARTU #${idx + 1}`, pn.x + pn.w * 0.5, pn.y + pn.h - 12);
+      } else {
+        drawIconArt(ctx, pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h * 0.42, 34);
+        ctx.fillStyle = '#1D2D44';
+        ctx.font = '900 13px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h - 14);
+      }
+    });
+    return;
+  }
+
+  // Mode vertikal: setiap kartu dipetakan melalui titik pusat dunianya ke ruang pandang 760x2200
+  const pw = 185;
+  const ph = 112;
+  state.panels.forEach((pn, idx) => {
+    const centerWorldX = pn.x + pn.w * 0.5;
+    const centerWorldY = pn.y + pn.h * 0.5;
+    const vp = toViewPos(centerWorldX, centerWorldY);
+    const rx = vp.vx - pw * 0.5;
+    const ry = vp.vy - ph * 0.5;
+    const isClosed = Boolean(pn.flipped);
+
+    roundRectPath(ctx, rx, ry, pw, ph, 12);
+    ctx.fillStyle = isClosed ? '#3B28CC' : '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = isClosed ? '#1D2D44' : (pn.icon === state.targetIcon ? '#8AC926' : '#FFCA3A');
+    ctx.stroke();
+
+    if (isClosed) {
+      roundRectPath(ctx, rx + 6, ry + 6, pw - 12, ph - 12, 9);
+      ctx.fillStyle = '#4361EE';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFCA3A';
+      ctx.font = '900 22px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', rx + pw * 0.5, ry + ph * 0.52);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = '800 10px Segoe UI, sans-serif';
+      ctx.fillText(`KARTU #${idx + 1}`, rx + pw * 0.5, ry + ph - 10);
+    } else {
+      drawIconArt(ctx, pn.icon, rx + pw * 0.5, ry + ph * 0.4, 28);
+      ctx.fillStyle = '#1D2D44';
+      ctx.font = '900 11px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(pn.icon, rx + pw * 0.5, ry + ph - 11);
+    }
+  });
+}
+
 function drawFancyBasket(bk) {
   const pulse = Math.sin(animClock * 5) * 3;
   const r = bk.r;
+  const pos = toViewPos(bk.x, bk.y);
 
   ctx.save();
-  ctx.translate(bk.x, bk.y);
+  ctx.translate(pos.vx, pos.vy);
 
   ctx.fillStyle = 'rgba(255, 159, 28, 0.18)';
   ctx.beginPath();
@@ -1228,44 +1323,7 @@ function drawArena() {
       }
     } else if (activeMode === 3) {
       drawCardClueBanner(serverState);
-
-      if (serverState.panels) {
-        serverState.panels.forEach((pn, idx) => {
-          const isClosed = Boolean(pn.flipped);
-          roundRectPath(ctx, pn.x, pn.y, pn.w, pn.h, 14);
-          ctx.fillStyle = isClosed ? '#3B28CC' : '#FFFFFF';
-          ctx.fill();
-          ctx.lineWidth = 4;
-          ctx.strokeStyle = isClosed ? '#1D2D44' : (pn.icon === serverState.targetIcon ? '#8AC926' : '#FFCA3A');
-          ctx.stroke();
-
-          if (isClosed) {
-            // Platform tertutup polos/bersih tanpa efek semut TV
-            roundRectPath(ctx, pn.x + 8, pn.y + 8, pn.w - 16, pn.h - 16, 10);
-            ctx.fillStyle = '#4361EE';
-            ctx.fill();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-            ctx.stroke();
-
-            ctx.fillStyle = '#FFCA3A';
-            ctx.font = '900 26px Segoe UI, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('?', pn.x + pn.w * 0.5, pn.y + pn.h * 0.52);
-
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-            ctx.font = '800 11px Segoe UI, sans-serif';
-            ctx.fillText(`KARTU #${idx + 1}`, pn.x + pn.w * 0.5, pn.y + pn.h - 12);
-          } else {
-            // Saat mengacak, gambar kartu TERLIHAT pada platform
-            drawIconArt(ctx, pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h * 0.42, 34);
-            ctx.fillStyle = '#1D2D44';
-            ctx.font = '900 13px Segoe UI, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h - 14);
-          }
-        });
-      }
+      drawCardPanels(serverState);
     } else if (activeMode === 4) {
       const m = serverState ? (serverState.shrinkMargin || 0) : 0;
       const lx = 260 + m;
@@ -1293,17 +1351,22 @@ function drawArena() {
     const vw = Math.abs(p2.vx - p1.vx);
     const vh = Math.abs(p2.vy - p1.vy);
 
-    ctx.fillStyle = '#FFF3B0';
+    ctx.fillStyle = activeMode === 2 ? '#2A9D8F' : (activeMode === 3 ? '#241B4B' : '#FFF3B0');
     roundRectPath(ctx, vx, vy, vw, vh, 22);
     ctx.fill();
     ctx.lineWidth = 5;
-    ctx.strokeStyle = '#1D2D44';
+    ctx.strokeStyle = activeMode === 2 ? '#FFCA3A' : '#1D2D44';
     ctx.stroke();
 
     if (!serverState || serverState.modeIndex === 1) {
       const finView = toViewPos(world.finishPos, 380);
       ctx.fillStyle = '#8AC926';
       ctx.fillRect(vx + 6, finView.vy - 10, vw - 12, 18);
+    } else if (activeMode === 2 && serverState && serverState.basket) {
+      drawFancyBasket(serverState.basket);
+    } else if (activeMode === 3 && serverState) {
+      drawCardClueBanner(serverState);
+      drawCardPanels(serverState);
     }
   }
 
