@@ -23,7 +23,7 @@ COUNTDOWN_DURATION = 3.0
 TICK_RATE = 20
 DT = 1.0 / TICK_RATE
 MAX_ENTITIES = 10
-MIN_ONLINE_PLAYERS = 5
+MIN_ONLINE_PLAYERS = 2
 
 WORLD = {
     "width": 2200,
@@ -247,7 +247,7 @@ class GameRoom:
     def resolve_card_round_elimination(self, all_entities: List[dict]) -> None:
         matching_panels = [pn for pn in self.panels if pn["icon"] == self.target_icon]
         for ent in all_entities:
-            if ent["eliminated"]:
+            if ent["eliminated"] or ent.get("isObserver"):
                 continue
             on_matching = False
             for pn in matching_panels:
@@ -301,6 +301,7 @@ class GameRoom:
         idx: int,
         prev_score: int = 0,
         prev_eliminated: bool = False,
+        is_observer: bool = False,
     ) -> dict:
         style = PALETTE[idx % len(PALETTE)]
         lane_y = WORLD["trackMin"] + 55.0 + ((idx * 50) % (WORLD["trackMax"] - WORLD["trackMin"] - 110))
@@ -320,6 +321,7 @@ class GameRoom:
             "name": name,
             "isBot": is_bot,
             "isAdmin": is_admin,
+            "isObserver": is_observer,
             "x": start_x,
             "y": float(lane_y),
             "z": 0.0,
@@ -338,7 +340,7 @@ class GameRoom:
             "stunTimer": 0.0,
             "idleTime": 0.0,
             "idleWarning": False,
-            "eliminated": prev_eliminated,
+            "eliminated": True if is_observer else prev_eliminated,
             "finished": False,
             "score": prev_score,
             "seqIndex": 0,
@@ -354,12 +356,17 @@ class GameRoom:
         prev_bot_map = {b["id"]: b for b in self.bots}
         self.stay_on_podium = False
 
+        active_human_participants = 0
         for idx, pid in enumerate(human_ids):
             old = self.players[pid]
             old_sc = old.get("score", 0) if carry_scores else 0
             old_elim = bool(old.get("eliminated", False)) if carry_scores else False
-            is_adm = bool(old.get("isAdmin", False)) or (pid == self.host_id)
+            is_adm = bool(old.get("isAdmin", False)) or (not self.is_bot_mode and pid == self.host_id)
+            is_obs = bool(old.get("isObserver", False))
             old["isAdmin"] = is_adm
+            old["isObserver"] = is_obs
+            if not is_obs:
+                active_human_participants += 1
             self.players[pid] = self.make_entity(
                 pid,
                 old["name"],
@@ -368,14 +375,15 @@ class GameRoom:
                 idx,
                 prev_score=old_sc,
                 prev_eliminated=old_elim,
+                is_observer=is_obs,
             )
 
         self.bots = []
         if self.is_bot_mode:
-            needed_bots = max(1, MAX_ENTITIES - len(human_ids))
+            needed_bots = max(1, MAX_ENTITIES - active_human_participants)
             for i in range(needed_bots):
                 bot_id = f"bot_{i}"
-                bot_idx = len(human_ids) + i
+                bot_idx = active_human_participants + i
                 prev_b = prev_bot_map.get(bot_id, {})
                 b_score = prev_b.get("score", 0) if carry_scores else 0
                 b_elim = bool(prev_b.get("eliminated", False)) if carry_scores else False
@@ -388,10 +396,11 @@ class GameRoom:
                         bot_idx,
                         prev_score=b_score,
                         prev_eliminated=b_elim,
+                        is_observer=False,
                     )
                 )
 
-        total_participants = max(2, len(human_ids) + len(self.bots))
+        total_participants = max(2, active_human_participants + len(self.bots))
         self.setup_round_arena(total_participants)
         self.phase = "STAGE_LOADING"
         self.timer = STAGE_LOADING_DURATION
@@ -451,7 +460,7 @@ def respawn_race_entity(r: GameRoom, ent: dict) -> None:
 
 
 def eliminate_entity(r: GameRoom, ent: dict, attacker: dict | None = None) -> None:
-    if ent["eliminated"]:
+    if ent["eliminated"] or ent.get("isObserver"):
         return
     ent["eliminated"] = True
     r.emit_fx("fall", ent["x"], ent["y"], ent["color"])
@@ -485,7 +494,7 @@ def throw_held_ball(r: GameRoom, holder: dict, ball: dict) -> None:
 
 
 def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
-    if attacker["punchCooldown"] > 0.0 or attacker["eliminated"]:
+    if attacker["punchCooldown"] > 0.0 or attacker["eliminated"] or attacker.get("isObserver"):
         return
     if is_hidden_after_finish(r, attacker):
         return
@@ -503,7 +512,7 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
 
     reach = 64.0
     for target in all_entities:
-        if target["id"] == attacker["id"] or target["eliminated"]:
+        if target["id"] == attacker["id"] or target["eliminated"] or target.get("isObserver"):
             continue
         if is_hidden_after_finish(r, target):
             continue
@@ -539,7 +548,7 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
 
 
 def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
-    active = [e for e in all_entities if not e["eliminated"] and not is_hidden_after_finish(r, e)]
+    active = [e for e in all_entities if not e["eliminated"] and not e.get("isObserver") and not is_hidden_after_finish(r, e)]
     n = len(active)
     for i in range(n):
         a = active[i]
@@ -592,6 +601,7 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                 e for e in all_entities
                 if e["id"] != bot["id"]
                 and not e["eliminated"]
+                and not e.get("isObserver")
                 and any(b["holderId"] == e["id"] for b in r.balls)
             ]
             if ball_holders and random.random() < 0.45:
@@ -615,7 +625,7 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                 tx = pn["x"] + pn["w"] * 0.5
                 ty = pn["y"] + pn["h"] * 0.5
                 for other in all_entities:
-                    if other["id"] != bot["id"] and not other["eliminated"]:
+                    if other["id"] != bot["id"] and not other["eliminated"] and not other.get("isObserver"):
                         if math.hypot(other["x"] - bot["x"], other["y"] - bot["y"]) < 52.0 and bot["punchCooldown"] <= 0.0 and random.random() < 0.14:
                             bot["input"]["punch"] = True
         else:
@@ -623,7 +633,7 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
             ty = 435.0 + math.cos(time.monotonic() * 1.3 + bot["aiSeed"]) * 120.0
 
     elif r.mode_index == 4:
-        others = [e for e in all_entities if e["id"] != bot["id"] and not e["eliminated"]]
+        others = [e for e in all_entities if e["id"] != bot["id"] and not e["eliminated"] and not e.get("isObserver")]
         if others:
             nearest_e = min(others, key=lambda e: math.hypot(e["x"] - bot["x"], e["y"] - bot["y"]))
             tx, ty = nearest_e["x"], nearest_e["y"]
@@ -645,10 +655,9 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
 
 
 def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
-    if ent["eliminated"]:
+    if ent["eliminated"] or ent.get("isObserver"):
         return
 
-    # Di Ronde 1, karakter yang sudah finish menghilang (tidak bergerak/berinteraksi lagi)
     if is_hidden_after_finish(r, ent):
         ent["vx"] = 0.0
         ent["vy"] = 0.0
@@ -662,7 +671,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         ent["punchAnimTimer"] = 0.0
         return
 
-    # Saat fase STAGE_LOADING, tahan semua gerak & AFK timer sampai loading selesai
     if r.phase == "STAGE_LOADING":
         ent["input"] = empty_input()
         ent["vx"] = 0.0
@@ -835,22 +843,24 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
 
 
 def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
+    participants = [e for e in all_entities if not e.get("isObserver")]
+
     if r.mode_index == 1:
-        for e in all_entities:
+        for e in participants:
             if not e["finished"]:
                 e["eliminated"] = True
     elif r.mode_index == 3:
         if r.card_phase == "SEARCH_5S":
-            r.resolve_card_round_elimination(all_entities)
-        for e in all_entities:
+            r.resolve_card_round_elimination(participants)
+        for e in participants:
             if not e["eliminated"]:
                 e["score"] += 500
     elif r.mode_index == 4:
-        alive = [e for e in all_entities if not e["eliminated"]]
+        alive = [e for e in participants if not e["eliminated"]]
         if len(alive) == 1:
             alive[0]["score"] += 1000
 
-    ordered = sorted(all_entities, key=lambda e: (-e["score"], e["eliminated"], e["isBot"]))
+    ordered = sorted(participants, key=lambda e: (-e["score"], e["eliminated"], e["isBot"]))
     r.standings = [
         {
             "rank": idx + 1,
@@ -900,7 +910,7 @@ async def room_loop(r: GameRoom) -> None:
                 r.phase = "LOBBY"
                 r.host_id = None
         else:
-            if not r.host_id or r.host_id not in r.players:
+            if not r.is_bot_mode and (not r.host_id or r.host_id not in r.players):
                 r.host_id = human_list[0]["id"]
                 r.players[r.host_id]["isAdmin"] = True
 
@@ -984,7 +994,7 @@ async def room_loop(r: GameRoom) -> None:
                     elif r.card_phase == "SEARCH_5S":
                         if r.card_timer <= 0.0:
                             r.resolve_card_round_elimination(all_entities)
-                            alive_now = [e for e in all_entities if not e["eliminated"]]
+                            alive_now = [e for e in all_entities if not e["eliminated"] and not e.get("isObserver")]
                             if r.card_round >= r.max_card_rounds or len(alive_now) <= 1:
                                 enter_podium(r, all_entities)
                             else:
@@ -998,8 +1008,10 @@ async def room_loop(r: GameRoom) -> None:
 
                 resolve_soft_entity_bounces(r, all_entities)
 
-                # Pemain yang sudah finish di Ronde 1 tidak lagi dihitung sebagai peserta aktif di arena
-                active_entities = [e for e in all_entities if not e["eliminated"] and not is_hidden_after_finish(r, e)]
+                active_entities = [
+                    e for e in all_entities
+                    if not e["eliminated"] and not e.get("isObserver") and not is_hidden_after_finish(r, e)
+                ]
                 round_ended_early = False
                 if r.mode_index == 1:
                     round_ended_early = len(active_entities) <= 1
@@ -1029,6 +1041,7 @@ async def room_loop(r: GameRoom) -> None:
                 "name": e["name"],
                 "isBot": e["isBot"],
                 "isAdmin": e["isAdmin"],
+                "isObserver": e.get("isObserver", False),
                 "x": round(e["x"], 1),
                 "y": round(e["y"], 1),
                 "z": round(e["z"], 1),
@@ -1051,6 +1064,7 @@ async def room_loop(r: GameRoom) -> None:
                 "hat": e["hat"],
             }
             for e in (human_list + r.bots)
+            if not e.get("isObserver", False)
         ]
 
         online_roster = [
@@ -1058,9 +1072,10 @@ async def room_loop(r: GameRoom) -> None:
                 "id": p["id"],
                 "name": p["name"],
                 "isAdmin": p["isAdmin"],
+                "isObserver": p.get("isObserver", False),
                 "isHost": p["id"] == r.host_id,
                 "score": p["score"],
-                "status": "FINIS" if p["finished"] else ("ELIMINASI" if p["eliminated"] else ("AFK!" if p["idleWarning"] else "ONLINE")),
+                "status": "ADMIN SPEC" if p.get("isObserver") else ("FINIS" if p["finished"] else ("ELIMINASI" if p["eliminated"] else ("AFK!" if p["idleWarning"] else "ONLINE"))),
             }
             for p in sorted(human_list, key=lambda item: -item["score"])
         ]
@@ -1135,6 +1150,7 @@ async def websocket_endpoint(ws: WebSocket):
             elif msg_type == "play_bots":
                 raw_name = str(msg.get("name", "Player"))
                 clean_name = re.sub(r"[<>]", "", raw_name).strip()[:14] or "Player"
+                admin_flag = bool(msg.get("isAdmin", False)) or clean_name.lower().startswith("admin")
                 bot_code = f"BOT{random.randint(1000, 9999)}"
                 bot_room = GameRoom(bot_code, f"Bot Arena {bot_code}", is_bot_mode=True, host_id=client_id)
                 bot_room.mode_index = 1
@@ -1148,7 +1164,15 @@ async def websocket_endpoint(ws: WebSocket):
                     current_room.loading_ready_ids.discard(client_id)
 
                 current_room = bot_room
-                current_room.players[client_id] = current_room.make_entity(client_id, clean_name, False, False, 0)
+                ent = current_room.make_entity(
+                    client_id,
+                    clean_name,
+                    False,
+                    admin_flag,
+                    0,
+                    is_observer=admin_flag,
+                )
+                current_room.players[client_id] = ent
                 current_room.clients[client_id] = ws
                 current_room.reset_round(carry_scores=False)
 
@@ -1158,7 +1182,8 @@ async def websocket_endpoint(ws: WebSocket):
                     "roomCode": current_room.room_code,
                     "roomName": current_room.room_name,
                     "isBotMode": True,
-                    "isAdmin": False,
+                    "isAdmin": admin_flag,
+                    "isObserver": admin_flag,
                     "isHost": True,
                     "world": WORLD,
                 })
@@ -1195,7 +1220,14 @@ async def websocket_endpoint(ws: WebSocket):
                 is_admin = bool(msg.get("isAdmin", False)) or is_host or clean_name.lower().startswith("admin")
 
                 idx = len(current_room.players)
-                current_room.players[client_id] = current_room.make_entity(client_id, clean_name, False, is_admin, idx)
+                current_room.players[client_id] = current_room.make_entity(
+                    client_id,
+                    clean_name,
+                    False,
+                    is_admin,
+                    idx,
+                    is_observer=False,
+                )
                 current_room.clients[client_id] = ws
 
                 await ws.send_json({
@@ -1205,6 +1237,7 @@ async def websocket_endpoint(ws: WebSocket):
                     "roomName": current_room.room_name,
                     "isBotMode": False,
                     "isAdmin": is_admin,
+                    "isObserver": False,
                     "isHost": is_host,
                     "world": WORLD,
                 })
@@ -1240,7 +1273,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
+                if p and not p.get("isObserver") and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
