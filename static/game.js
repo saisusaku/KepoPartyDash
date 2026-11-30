@@ -56,6 +56,203 @@ const mobileControls = document.getElementById('mobile-controls');
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
 
 // ============================================================================
+// SIDE TAB MENU (ONLINE VS BOT) & VALIDASI NAMA UNIK ONLINE
+// ============================================================================
+let activeMenuTab = 'online'; // 'online' | 'bot'
+let latestRoomsList = [];
+let latestOnlineRoster = [];
+
+const menuNoticeEl = document.createElement('div');
+menuNoticeEl.id = 'menu-notice-banner';
+menuNoticeEl.style.cssText = `
+  display: none;
+  margin: 8px 0 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 89, 94, 0.16);
+  border: 2px solid #FF595E;
+  color: #FFCA3A;
+  font: 800 12px/1.35 'Segoe UI', sans-serif;
+`;
+
+function showMenuNotice(msg) {
+  menuNoticeEl.textContent = msg;
+  menuNoticeEl.style.display = msg ? 'block' : 'none';
+}
+
+function getTakenOnlineNames(targetRoomCode = '') {
+  const names = new Set();
+  const codeUpper = (targetRoomCode || (roomCodeInput && roomCodeInput.value) || '').trim().toUpperCase();
+
+  for (const r of latestRoomsList || []) {
+    if (!codeUpper || (r.roomCode || '').toUpperCase() === codeUpper) {
+      for (const n of r.playerNames || []) {
+        if (n) names.add(String(n).trim().toLowerCase());
+      }
+    }
+  }
+
+  for (const p of latestOnlineRoster || []) {
+    if (p && p.name && p.id !== myId) {
+      names.add(String(p.name).trim().toLowerCase());
+    }
+  }
+
+  if (serverState && Array.isArray(serverState.entities)) {
+    for (const ent of serverState.entities) {
+      if (ent && ent.name && ent.id !== myId && !ent.isBot) {
+        names.add(String(ent.name).trim().toLowerCase());
+      }
+    }
+  }
+
+  return names;
+}
+
+function resolveUniqueOnlineName(rawName, targetRoomCode = '') {
+  const base = (rawName || 'Player').trim().slice(0, 18) || 'Player';
+  const taken = getTakenOnlineNames(targetRoomCode);
+
+  if (!taken.has(base.toLowerCase())) {
+    return { name: base, adjusted: false };
+  }
+
+  let counter = 2;
+  while (counter < 999) {
+    const candidate = `${base}_${counter}`.slice(0, 18);
+    if (!taken.has(candidate.toLowerCase())) {
+      return { name: candidate, adjusted: true };
+    }
+    counter++;
+  }
+
+  return { name: `${base}_${Math.floor(Math.random() * 900 + 100)}`.slice(0, 18), adjusted: true };
+}
+
+function initSideTabsInMenu() {
+  if (!joinScreen) return;
+  const card = joinScreen.querySelector('.join-card, .card, .panel, form')?.parentElement || joinScreen;
+
+  const wrapper = document.createElement('div');
+  wrapper.id = 'mode-side-tab-layout';
+  wrapper.style.cssText = `
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  `;
+
+  const sideTabBar = document.createElement('div');
+  sideTabBar.id = 'mode-side-tabs';
+  sideTabBar.setAttribute('role', 'tablist');
+  sideTabBar.style.cssText = `
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 132px;
+    padding: 8px;
+    border-radius: 14px;
+    background: rgba(11, 19, 43, 0.72);
+    border: 2px solid rgba(255, 202, 58, 0.45);
+  `;
+
+  const tabOnlineBtn = document.createElement('button');
+  tabOnlineBtn.type = 'button';
+  tabOnlineBtn.id = 'tab-mode-online';
+  tabOnlineBtn.textContent = '🌐 ONLINE';
+
+  const tabBotBtn = document.createElement('button');
+  tabBotBtn.type = 'button';
+  tabBotBtn.id = 'tab-mode-bot';
+  tabBotBtn.textContent = '🤖 VS BOT';
+
+  const styleTabBtn = (btn, isActive) => {
+    btn.style.cssText = `
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 2px solid ${isActive ? '#FFCA3A' : 'rgba(255,255,255,0.16)'};
+      background: ${isActive ? '#FFCA3A' : 'rgba(29, 45, 68, 0.85)'};
+      color: ${isActive ? '#1D2D44' : '#F8FAFC'};
+      font: 900 12px/1.2 'Segoe UI', sans-serif;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s ease;
+    `;
+  };
+
+  const onlineSection = document.createElement('div');
+  onlineSection.id = 'section-mode-online';
+  onlineSection.style.cssText = 'flex: 1 1 240px; min-width: 0;';
+
+  const botSection = document.createElement('div');
+  botSection.id = 'section-mode-bot';
+  botSection.style.cssText = `
+    flex: 1 1 240px;
+    min-width: 0;
+    display: none;
+    padding: 14px;
+    border-radius: 14px;
+    background: rgba(11, 19, 43, 0.58);
+    border: 2px solid rgba(0, 245, 212, 0.35);
+  `;
+
+  // Pindahkan elemen khusus online ke onlineSection
+  [roomCodeInput, roomTitleInput, createBtn, refreshRoomsBtn, roomsContainer].forEach((el) => {
+    if (!el) return;
+    const targetBlock = el.closest('.form-group, .row, .room-controls, .rooms-box') || el;
+    if (!onlineSection.contains(targetBlock) && targetBlock !== joinScreen && targetBlock !== card) {
+      onlineSection.appendChild(targetBlock);
+    }
+  });
+
+  // Pindahkan tombol playBotBtn ke botSection
+  botSection.innerHTML = `
+    <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT</div>
+    <div style="font:700 12px/1.4 'Segoe UI',sans-serif;color:#CBD5E1;margin-bottom:12px;">
+      Main langsung melawan bot tanpa antrean lobby online. Nama tidak dibatasi keunikan antar room online.
+    </div>
+  `;
+  if (playBotBtn) {
+    botSection.appendChild(playBotBtn);
+  }
+
+  sideTabBar.appendChild(tabOnlineBtn);
+  sideTabBar.appendChild(tabBotBtn);
+  wrapper.appendChild(sideTabBar);
+  wrapper.appendChild(onlineSection);
+  wrapper.appendChild(botSection);
+
+  if (joinForm && joinForm.parentElement) {
+    joinForm.parentElement.insertBefore(menuNoticeEl, joinForm);
+    joinForm.appendChild(wrapper);
+  } else {
+    card.appendChild(menuNoticeEl);
+    card.appendChild(wrapper);
+  }
+
+  function applyMenuTab(tabName) {
+    activeMenuTab = tabName === 'bot' ? 'bot' : 'online';
+    const isOnline = activeMenuTab === 'online';
+    styleTabBtn(tabOnlineBtn, isOnline);
+    styleTabBtn(tabBotBtn, !isOnline);
+    onlineSection.style.display = isOnline ? 'block' : 'none';
+    botSection.style.display = isOnline ? 'none' : 'block';
+
+    const submitBtn = joinForm ? joinForm.querySelector('button[type="submit"]') : null;
+    if (submitBtn) {
+      submitBtn.style.display = isOnline ? '' : 'none';
+    }
+    showMenuNotice('');
+  }
+
+  tabOnlineBtn.addEventListener('click', () => applyMenuTab('online'));
+  tabBotBtn.addEventListener('click', () => applyMenuTab('bot'));
+  applyMenuTab('online');
+}
+initSideTabsInMenu();
+
+// ============================================================================
 // SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + AUTO PAUSE SAAT PINDAH TAB
 // ============================================================================
 const BGM_TRACKS = {
@@ -439,7 +636,8 @@ function triggerStageLoadingIfNeeded(state) {
   const stageNum = getStageNumberFromState(state);
   if (!stageNum) return;
 
-  const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${state.roundNumber || 1}_s${stageNum}`;
+  const roundNum = state.roundNumber || 1;
+  const sessionKey = `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
   if (stageLoadingState.shownSessions.has(sessionKey)) return;
 
   stageLoadingState.shownSessions.add(sessionKey);
@@ -490,16 +688,15 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     eliminatedBigBanner.style.display = 'none';
     setBgmTrack('menu');
 
-    if (rem <= 0) {
-      if (!stageLoadingState.doneSent) {
-        stageLoadingState.doneSent = true;
-        sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
-      }
-      if (!serverState || serverState.phase !== 'STAGE_LOADING') {
-        stageLoadingState.active = false;
-        stageLoadingOverlay.style.display = 'none';
-        syncBgmWithGameState();
-      }
+    if (rem <= 0 && !stageLoadingState.doneSent) {
+      stageLoadingState.doneSent = true;
+      sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
+    }
+
+    if (serverState && ['PLAYING', 'COUNTDOWN', 'PODIUM'].includes(serverState.phase) && rem <= 0) {
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
+      syncBgmWithGameState();
     }
   } else {
     stageLoadingOverlay.style.display = 'none';
@@ -1448,11 +1645,12 @@ function applyDirectionalKey(dir, pressed) {
 }
 
 function renderRoomList(roomsArr) {
-  if (!roomsArr || roomsArr.length === 0) {
+  latestRoomsList = Array.isArray(roomsArr) ? roomsArr : [];
+  if (!latestRoomsList.length) {
     roomsContainer.innerHTML = '<div>Belum ada lobby online aktif.</div>';
     return;
   }
-  roomsContainer.innerHTML = roomsArr
+  roomsContainer.innerHTML = latestRoomsList
     .map(
       (r) => `
       <div class="room-item">
@@ -1466,7 +1664,14 @@ function renderRoomList(roomsArr) {
     btn.addEventListener('click', () => {
       const code = btn.getAttribute('data-code');
       roomCodeInput.value = code;
-      const nameVal = playerNameInput.value.trim() || 'Player';
+      const rawName = playerNameInput.value.trim() || 'Player';
+      const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, code);
+      if (adjusted) {
+        playerNameInput.value = nameVal;
+        showMenuNotice(`Nama "${rawName}" sudah dipakai di room ${code}, otomatis diganti menjadi "${nameVal}".`);
+      } else {
+        showMenuNotice('');
+      }
       myNameFallback = nameVal;
       const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
       pendingJoinPayload = { type: 'join', name: nameVal, roomCode: code, isAdmin: adminFlag };
@@ -1476,6 +1681,7 @@ function renderRoomList(roomsArr) {
 }
 
 function renderOnlinePlayers(roster) {
+  latestOnlineRoster = Array.isArray(roster) ? roster : [];
   if (!roster) return;
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
@@ -1509,8 +1715,19 @@ function connectSocket() {
       renderRoomList(msg.rooms);
     } else if (msg.type === 'left_to_menu') {
       renderRoomList(msg.rooms);
+    } else if (msg.type === 'name_taken' || msg.type === 'error') {
+      if (msg.assignedName) {
+        playerNameInput.value = msg.assignedName;
+        myNameFallback = msg.assignedName;
+      }
+      showMenuNotice(msg.message || 'Nama sudah digunakan di mode online. Silakan gunakan nama lain.');
     } else if (msg.type === 'joined') {
       myId = msg.id;
+      if (msg.name) {
+        myNameFallback = msg.name;
+        playerNameInput.value = msg.name;
+      }
+      showMenuNotice('');
       world = msg.world || world;
       isAdminMode = Boolean(msg.isAdmin);
       isObserverMode = Boolean(msg.isObserver);
@@ -1973,7 +2190,9 @@ function drawTouchAnalog() {
 }
 
 playBotBtn.addEventListener('click', () => {
-  const nameVal = playerNameInput.value.trim() || 'Player';
+  showMenuNotice('');
+  const nameVal = (playerNameInput.value.trim() || 'Player').slice(0, 18);
+  playerNameInput.value = nameVal;
   myNameFallback = nameVal;
   const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
   pendingJoinPayload = { type: 'play_bots', name: nameVal, isAdmin: adminFlag };
@@ -1982,18 +2201,33 @@ playBotBtn.addEventListener('click', () => {
 
 joinForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const nameVal = playerNameInput.value.trim() || 'Player';
-  myNameFallback = nameVal;
   const codeVal = (roomCodeInput.value.trim() || 'MAIN').toUpperCase();
+  roomCodeInput.value = codeVal;
+  const rawName = playerNameInput.value.trim() || 'Player';
+  const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
+  if (adjusted) {
+    playerNameInput.value = nameVal;
+    showMenuNotice(`Nama "${rawName}" sudah dipakai di room ${codeVal}, otomatis diganti menjadi "${nameVal}".`);
+  } else {
+    showMenuNotice('');
+  }
+  myNameFallback = nameVal;
   const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
   pendingJoinPayload = { type: 'join', name: nameVal, roomCode: codeVal, isAdmin: adminFlag };
   sendWs(pendingJoinPayload);
 });
 
 createBtn.addEventListener('click', () => {
-  const nameVal = playerNameInput.value.trim() || 'Player';
-  myNameFallback = nameVal;
   const codeVal = roomCodeInput.value.trim().toUpperCase();
+  const rawName = playerNameInput.value.trim() || 'Player';
+  const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
+  if (adjusted) {
+    playerNameInput.value = nameVal;
+    showMenuNotice(`Nama "${rawName}" sudah digunakan di mode online, otomatis diganti menjadi "${nameVal}".`);
+  } else {
+    showMenuNotice('');
+  }
+  myNameFallback = nameVal;
   const titleVal = roomTitleInput.value.trim();
   const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
   pendingJoinPayload = {
