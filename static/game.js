@@ -282,7 +282,6 @@ let stageLoadingState = {
   shownSessions: new Set()
 };
 
-// Banner ELIMINATED hanya muncul saat pemain tereliminasi (bukan saat pindah stage/loading)
 let eliminatedBannerState = {
   active: false,
   remaining: 0,
@@ -451,7 +450,6 @@ function triggerStageLoadingIfNeeded(state) {
   stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
   stageLoadingState.doneSent = false;
 
-  // Reset status tereliminasi saat stage baru dimulai
   eliminatedBannerState.active = false;
   eliminatedBannerState.remaining = 0;
   eliminatedBannerState.wasEliminated = false;
@@ -507,7 +505,6 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     stageLoadingOverlay.style.display = 'none';
   }
 
-  // Admin observer di mode bot tidak pernah tereliminasi
   const isAdminObserver = Boolean(isObserverMode || (meEnt && meEnt.isObserver));
   const isNowEliminated = Boolean(
     !isAdminObserver &&
@@ -934,7 +931,11 @@ function isPlayerMe(ent) {
 }
 
 function getSpectatableEntities() {
-  return Object.values(renderEntities).filter(e => !e.eliminated && !e.isObserver && !isRound1Finished(e) && !isPlayerMe(e));
+  const active = Object.values(renderEntities).filter(
+    e => !e.isObserver && (isObserverMode ? true : (!e.eliminated && !isRound1Finished(e) && !isPlayerMe(e)))
+  );
+  if (active.length > 0) return active;
+  return Object.values(renderEntities).filter(e => !e.isObserver);
 }
 
 function cycleSpectator(delta) {
@@ -1655,11 +1656,13 @@ function handleState(state) {
   const activeIds = new Set();
   for (const ent of state.entities) {
     if (ent.isObserver) continue;
-    if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
-      continue;
-    }
-    if (state.modeIndex >= 2 && ent.eliminated && state.phase !== 'PODIUM') {
-      continue;
+    if (!isObserverMode) {
+      if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
+        continue;
+      }
+      if (state.modeIndex >= 2 && ent.eliminated && state.phase !== 'PODIUM') {
+        continue;
+      }
     }
     activeIds.add(ent.id);
   }
@@ -1689,7 +1692,7 @@ function handleState(state) {
         ...ent,
         rx: ent.x,
         ry: ent.y,
-        rz: ent.z,
+        rz: ent.z || 0,
         animTimer: Math.random() * 10,
         punchProgress: 0,
         punchActive: false,
@@ -2228,11 +2231,12 @@ function drawObstaclesAndBalls(dt) {
 }
 
 function drawCharacter(ent, dt) {
-  if (ent.eliminated || ent.isObserver || isRound1Finished(ent)) return;
+  if (ent.isObserver) return;
+  if (!isObserverMode && (ent.eliminated || isRound1Finished(ent))) return;
 
-  ent.rx += (ent.x - ent.rx) * Math.min(1, dt * 16);
-  ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
-  ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
+  ent.rx = typeof ent.rx === 'number' ? ent.rx + (ent.x - ent.rx) * Math.min(1, dt * 16) : ent.x;
+  ent.ry = typeof ent.ry === 'number' ? ent.ry + (ent.y - ent.ry) * Math.min(1, dt * 16) : ent.y;
+  ent.rz = typeof ent.rz === 'number' ? ent.rz + ((ent.z || 0) - ent.rz) * Math.min(1, dt * 20) : (ent.z || 0);
 
   clampEntityToRound3Bounds(ent, serverState);
 
@@ -2258,7 +2262,7 @@ function drawCharacter(ent, dt) {
     animFps = 10;
   } else {
     animState = 'walk';
-    animFps = 0;
+    animFps = 4;
   }
 
   if (animFps > 0) {
@@ -2522,7 +2526,7 @@ function loop(now) {
         ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
         : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
 
-      const fPos = toViewPos(focusEnt.rx, focusEnt.ry);
+      const fPos = toViewPos(focusEnt.rx ?? focusEnt.x, focusEnt.ry ?? focusEnt.y);
       const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
       const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, fPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
       camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
@@ -2533,7 +2537,7 @@ function loop(now) {
         ? me
         : (holdingEliminatedBanner && me ? me : specTargets[0]);
       if (followEnt) {
-        const mPos = toViewPos(followEnt.rx, followEnt.ry);
+        const mPos = toViewPos(followEnt.rx ?? followEnt.x, followEnt.ry ?? followEnt.y);
         const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
         const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, mPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
         camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
@@ -2553,7 +2557,7 @@ function loop(now) {
 
   const sorted = Object.values(renderEntities)
     .filter(e => !e.isObserver)
-    .sort((a, b) => (a.ry + a.rz) - (b.ry + b.rz));
+    .sort((a, b) => ((a.ry ?? a.y) + (a.rz ?? 0)) - ((b.ry ?? b.y) + (b.rz ?? 0)));
   for (const ent of sorted) {
     drawCharacter(ent, dt);
   }
