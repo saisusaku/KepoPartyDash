@@ -281,8 +281,7 @@ class GameRoom:
                 ent["score"] += 150
                 self.emit_fx("finish", ent["x"], ent["y"], "#8AC926")
             else:
-                ent["eliminated"] = True
-                self.emit_fx("fall", ent["x"], ent["y"], ent["color"])
+                eliminate_entity(self, ent, None)
 
     def setup_round_arena(self, total_participants: int) -> None:
         self.sweepers = []
@@ -485,10 +484,26 @@ def respawn_race_entity(r: GameRoom, ent: dict) -> None:
     r.emit_fx("jump", ent["x"], ent["y"], "#00BBF9")
 
 
+def release_held_balls(r: GameRoom, ent: dict) -> None:
+    for b in r.balls:
+        if not b.get("scored") and b.get("holderId") == ent["id"]:
+            b["holderId"] = None
+            b["lastThrowerId"] = None
+            b["thrown"] = False
+            b["pickupCooldown"] = 0.35
+            b["vx"] = random.uniform(-90.0, 90.0)
+            b["vy"] = random.uniform(-90.0, 90.0)
+
+
 def eliminate_entity(r: GameRoom, ent: dict, attacker: dict | None = None) -> None:
     if ent["eliminated"] or ent.get("isObserver"):
         return
     ent["eliminated"] = True
+    ent["vx"] = 0.0
+    ent["vy"] = 0.0
+    ent["knockVx"] = 0.0
+    ent["knockVy"] = 0.0
+    release_held_balls(r, ent)
     r.emit_fx("fall", ent["x"], ent["y"], ent["color"])
     if attacker and attacker["id"] != ent["id"]:
         attacker["score"] += 100
@@ -980,6 +995,11 @@ async def room_loop(r: GameRoom) -> None:
                         if b.get("pickupCooldown", 0.0) > 0.0:
                             b["pickupCooldown"] = max(0.0, b["pickupCooldown"] - DT)
                         if b["holderId"] is not None:
+                            holder = next((e for e in all_entities if e["id"] == b["holderId"]), None)
+                            if not holder or holder.get("eliminated") or holder.get("isObserver"):
+                                b["holderId"] = None
+                                b["lastThrowerId"] = None
+                                b["thrown"] = False
                             continue
 
                         b["x"] += b["vx"] * DT
@@ -1093,6 +1113,8 @@ async def room_loop(r: GameRoom) -> None:
             }
             for e in (human_list + r.bots)
             if not e.get("isObserver", False)
+            and not e.get("eliminated", False)
+            and not is_hidden_after_finish(r, e)
         ]
 
         online_roster = [
@@ -1305,7 +1327,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p and not p.get("isObserver") and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
+                if p and not p.get("isObserver") and not p.get("eliminated") and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
