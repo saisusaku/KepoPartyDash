@@ -31,9 +31,7 @@ WORLD = {
     "trackMax": 645,
 }
 
-# Batas area 12 panel (4 kolom x 3 baris):
-# start_x = (2200 - (4*250 + 3*32)) / 2 = 552.0 -> end_x = 552 + 1096 = 1648.0
-# start_y = 228.0 -> end_y = 228 + (3*125 + 2*22) = 228 + 419 = 647.0
+# Batas area 12 panel (4 kolom x 3 baris)
 CARD_AREA_BOUNDS = {
     "minX": 552.0,
     "maxX": 1648.0,
@@ -68,6 +66,10 @@ BOT_NAMES = ["BudiBot", "Kiko", "Mochi", "Taro", "Neko", "Boba", "Piko", "Zuzu",
 
 CARD_PREVIEW_DURATION = 20.0
 CARD_SEARCH_DURATION = 10.0
+
+
+def is_hidden_after_finish(r: "GameRoom", ent: dict) -> bool:
+    return r.mode_index == 1 and bool(ent.get("finished"))
 
 
 def make_random_ball(ball_id: str) -> dict:
@@ -211,7 +213,6 @@ class GameRoom:
                     start_y + r * (ph + gap_y),
                 ))
 
-        # Saat fase lihat gambar (20 detik), kartu TERLIHAT (flipped = False)
         self.panels = []
         for idx, ic in enumerate(pair_icons):
             px, py = slots[idx]
@@ -227,7 +228,6 @@ class GameRoom:
             })
 
     def start_card_search_phase(self) -> None:
-        # Saat fase mencari kartu (10 detik), platform TERTUTUP (flipped = True)
         self.card_phase = "SEARCH_5S"
         self.card_timer = CARD_SEARCH_DURATION
         for pn in self.panels:
@@ -473,7 +473,7 @@ def throw_held_ball(r: GameRoom, holder: dict, ball: dict) -> None:
 def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
     if attacker["punchCooldown"] > 0.0 or attacker["eliminated"]:
         return
-    if r.mode_index == 1 and attacker["finished"]:
+    if is_hidden_after_finish(r, attacker):
         return
 
     if r.mode_index == 2:
@@ -491,7 +491,7 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
     for target in all_entities:
         if target["id"] == attacker["id"] or target["eliminated"]:
             continue
-        if r.mode_index == 1 and target["finished"]:
+        if is_hidden_after_finish(r, target):
             continue
         if abs(target["z"] - attacker["z"]) > 28.0:
             continue
@@ -525,7 +525,7 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
 
 
 def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
-    active = [e for e in all_entities if not e["eliminated"]]
+    active = [e for e in all_entities if not e["eliminated"] and not is_hidden_after_finish(r, e)]
     n = len(active)
     for i in range(n):
         a = active[i]
@@ -541,16 +541,14 @@ def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
                 nx = dx / dist
                 ny = dy / dist
                 overlap = (min_dist - dist) * 0.5
-                if not (r.mode_index == 1 and a["finished"]):
-                    a["x"] -= nx * overlap
-                    a["y"] -= ny * overlap
-                    a["knockVx"] -= nx * 175.0
-                    a["knockVy"] -= ny * 175.0
-                if not (r.mode_index == 1 and b["finished"]):
-                    b["x"] += nx * overlap
-                    b["y"] += ny * overlap
-                    b["knockVx"] += nx * 175.0
-                    b["knockVy"] += ny * 175.0
+                a["x"] -= nx * overlap
+                a["y"] -= ny * overlap
+                a["knockVx"] -= nx * 175.0
+                a["knockVy"] -= ny * 175.0
+                b["x"] += nx * overlap
+                b["y"] += ny * overlap
+                b["knockVx"] += nx * 175.0
+                b["knockVy"] += ny * 175.0
                 if r.mode_index == 3:
                     clamp_to_card_area(a)
                     clamp_to_card_area(b)
@@ -636,8 +634,8 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
     if ent["eliminated"]:
         return
 
-    # Di Ronde 1, karakter yang sudah finish tidak boleh bergerak atau melakukan aksi lagi
-    if r.mode_index == 1 and ent["finished"]:
+    # Di Ronde 1, karakter yang sudah finish menghilang (tidak bergerak/berinteraksi lagi)
+    if is_hidden_after_finish(r, ent):
         ent["vx"] = 0.0
         ent["vy"] = 0.0
         ent["vz"] = 0.0
@@ -957,18 +955,15 @@ async def room_loop(r: GameRoom) -> None:
 
                 resolve_soft_entity_bounces(r, all_entities)
 
-                alive_entities = [e for e in all_entities if not e["eliminated"]]
-                finished_entities = [e for e in all_entities if e["finished"]]
-
+                # Pemain yang sudah finish di Ronde 1 tidak lagi dihitung sebagai peserta aktif di arena
+                active_entities = [e for e in all_entities if not e["eliminated"] and not is_hidden_after_finish(r, e)]
                 round_ended_early = False
                 if r.mode_index == 1:
-                    round_ended_early = (len(alive_entities) <= 1) or (
-                        len(finished_entities) >= len(alive_entities) and len(alive_entities) > 0
-                    )
+                    round_ended_early = len(active_entities) <= 1
                 elif r.mode_index == 3:
-                    round_ended_early = (len(alive_entities) <= 1)
+                    round_ended_early = len(active_entities) <= 1
                 elif r.mode_index == 4:
-                    round_ended_early = (len(alive_entities) <= 1)
+                    round_ended_early = len(active_entities) <= 1
 
                 if r.timer <= 0.0 or round_ended_early:
                     enter_podium(r, all_entities)
@@ -1005,6 +1000,7 @@ async def room_loop(r: GameRoom) -> None:
                 "idleWarning": e["idleWarning"],
                 "eliminated": e["eliminated"],
                 "finished": e["finished"],
+                "hiddenAfterFinish": is_hidden_after_finish(r, e),
                 "score": e["score"],
                 "seqIndex": e["seqIndex"],
                 "color": e["color"],
@@ -1192,7 +1188,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p and not (current_room.mode_index == 1 and p.get("finished")):
+                if p and not is_hidden_after_finish(current_room, p):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
