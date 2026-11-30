@@ -17,6 +17,9 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 ROUND_DURATION = 120.0
+STAGE_LOADING_DURATION = 10.0
+STAGE_LOADING_MAX_WAIT = 15.0
+COUNTDOWN_DURATION = 3.0
 TICK_RATE = 20
 DT = 1.0 / TICK_RATE
 MAX_ENTITIES = 10
@@ -66,6 +69,10 @@ BOT_NAMES = ["BudiBot", "Kiko", "Mochi", "Taro", "Neko", "Boba", "Piko", "Zuzu",
 
 CARD_PREVIEW_DURATION = 20.0
 CARD_SEARCH_DURATION = 10.0
+
+
+def empty_input() -> dict:
+    return {"up": False, "down": False, "left": False, "right": False, "jump": False, "dash": False, "punch": False}
 
 
 def is_hidden_after_finish(r: "GameRoom", ent: dict) -> bool:
@@ -133,8 +140,12 @@ class GameRoom:
         self.bots: List[dict] = []
         self.pending_fx: List[dict] = []
 
-        self.phase = "COUNTDOWN" if is_bot_mode else "LOBBY"
-        self.timer = 3.0 if is_bot_mode else 0.0
+        self.phase = "STAGE_LOADING" if is_bot_mode else "LOBBY"
+        self.timer = STAGE_LOADING_DURATION if is_bot_mode else 0.0
+        self.loading_elapsed: float = 0.0
+        self.loading_session_key: str = ""
+        self.loading_ready_ids: set[str] = set()
+
         self.mode_index = 1  # 1: Race, 2: Balls, 3: Card Pairs, 4: Duel Shrink
         self.round_number = 1
         self.winner_name = None
@@ -334,7 +345,7 @@ class GameRoom:
             "color": "#FFD166" if is_admin else style["body"],
             "accent": "#1D2D44" if is_admin else style["accent"],
             "hat": "crown" if is_admin else style["hat"],
-            "input": {"up": False, "down": False, "left": False, "right": False, "jump": False, "dash": False, "punch": False},
+            "input": empty_input(),
             "aiSeed": random.uniform(0.0, 100.0),
         }
 
@@ -382,8 +393,11 @@ class GameRoom:
 
         total_participants = max(2, len(human_ids) + len(self.bots))
         self.setup_round_arena(total_participants)
-        self.phase = "COUNTDOWN"
-        self.timer = 3.0
+        self.phase = "STAGE_LOADING"
+        self.timer = STAGE_LOADING_DURATION
+        self.loading_elapsed = 0.0
+        self.loading_ready_ids = set()
+        self.loading_session_key = f"{self.room_code}_r{self.round_number}_m{self.mode_index}_{int(time.monotonic() * 1000)}"
 
 
 rooms: Dict[str, GameRoom] = {
@@ -555,7 +569,7 @@ def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
 
 
 def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
-    if bot["eliminated"] or bot["finished"]:
+    if r.phase != "PLAYING" or bot["eliminated"] or bot["finished"]:
         return
 
     tx, ty = WORLD["finishPos"] + 30.0, 380.0 + math.sin(time.monotonic() * 2.0 + bot["aiSeed"]) * 120.0
@@ -646,6 +660,19 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         ent["stunTimer"] = 0.0
         ent["dashTimer"] = 0.0
         ent["punchAnimTimer"] = 0.0
+        return
+
+    # Saat fase STAGE_LOADING, tahan semua gerak & AFK timer sampai loading selesai
+    if r.phase == "STAGE_LOADING":
+        ent["input"] = empty_input()
+        ent["vx"] = 0.0
+        ent["vy"] = 0.0
+        ent["vz"] = 0.0
+        ent["z"] = 0.0
+        ent["knockVx"] = 0.0
+        ent["knockVy"] = 0.0
+        ent["idleTime"] = 0.0
+        ent["idleWarning"] = False
         return
 
     if ent["isBot"]:
@@ -802,7 +829,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         ent["vy"] = 0.0
         ent["knockVx"] = 0.0
         ent["knockVy"] = 0.0
-        ent["input"] = {"up": False, "down": False, "left": False, "right": False, "jump": False, "dash": False, "punch": False}
+        ent["input"] = empty_input()
         ent["score"] += 1000
         r.emit_fx("finish", ent["x"], ent["y"], "#FFCA3A")
 
@@ -855,6 +882,7 @@ async def broadcast_room(r: GameRoom, payload: dict) -> None:
     for cid in dead:
         r.clients.pop(cid, None)
         r.players.pop(cid, None)
+        r.loading_ready_ids.discard(cid)
 
 
 async def room_loop(r: GameRoom) -> None:
@@ -864,8 +892,10 @@ async def room_loop(r: GameRoom) -> None:
 
         if not human_list:
             if r.is_bot_mode:
-                r.phase = "COUNTDOWN"
-                r.timer = 3.0
+                r.phase = "STAGE_LOADING"
+                r.timer = STAGE_LOADING_DURATION
+                r.loading_elapsed = 0.0
+                r.loading_ready_ids = set()
             else:
                 r.phase = "LOBBY"
                 r.host_id = None
@@ -876,6 +906,19 @@ async def room_loop(r: GameRoom) -> None:
 
             if r.phase == "LOBBY":
                 pass
+
+            elif r.phase == "STAGE_LOADING":
+                r.loading_elapsed += DT
+                r.timer = max(0.0, STAGE_LOADING_DURATION - r.loading_elapsed)
+                for p in human_list:
+                    p["input"] = empty_input()
+
+                active_human_ids = set(r.players.keys())
+                all_humans_ready = active_human_ids.issubset(r.loading_ready_ids)
+
+                if (r.loading_elapsed >= STAGE_LOADING_DURATION and all_humans_ready) or r.loading_elapsed >= STAGE_LOADING_MAX_WAIT:
+                    r.phase = "COUNTDOWN"
+                    r.timer = COUNTDOWN_DURATION
 
             elif r.phase == "COUNTDOWN":
                 r.timer -= DT
@@ -1033,6 +1076,7 @@ async def room_loop(r: GameRoom) -> None:
             "minPlayers": MIN_ONLINE_PLAYERS,
             "hostId": r.host_id,
             "phase": r.phase,
+            "loadingSessionKey": r.loading_session_key,
             "modeIndex": r.mode_index,
             "modeName": r.mode_name(),
             "timer": max(0, math.ceil(r.timer)),
@@ -1101,6 +1145,7 @@ async def websocket_endpoint(ws: WebSocket):
                 if current_room:
                     current_room.clients.pop(client_id, None)
                     current_room.players.pop(client_id, None)
+                    current_room.loading_ready_ids.discard(client_id)
 
                 current_room = bot_room
                 current_room.players[client_id] = current_room.make_entity(client_id, clean_name, False, False, 0)
@@ -1138,6 +1183,7 @@ async def websocket_endpoint(ws: WebSocket):
                 if current_room:
                     current_room.clients.pop(client_id, None)
                     current_room.players.pop(client_id, None)
+                    current_room.loading_ready_ids.discard(client_id)
 
                 current_room = rooms[clean_code]
                 if not current_room.host_id:
@@ -1175,9 +1221,15 @@ async def websocket_endpoint(ws: WebSocket):
                         current_room.mode_index = ((current_room.round_number - 1) % 4) + 1
                     current_room.reset_round(carry_scores=True)
 
+            elif msg_type == "loading_done" and current_room:
+                req_key = str(msg.get("sessionKey", ""))
+                if current_room.phase == "STAGE_LOADING" and (not req_key or req_key == current_room.loading_session_key):
+                    current_room.loading_ready_ids.add(client_id)
+
             elif msg_type == "leave_to_menu" and current_room:
                 current_room.clients.pop(client_id, None)
                 current_room.players.pop(client_id, None)
+                current_room.loading_ready_ids.discard(client_id)
                 if current_room.host_id == client_id:
                     rem = list(current_room.players.keys())
                     current_room.host_id = rem[0] if rem else None
@@ -1188,7 +1240,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p and not is_hidden_after_finish(current_room, p):
+                if p and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
@@ -1205,6 +1257,7 @@ async def websocket_endpoint(ws: WebSocket):
         if current_room:
             current_room.clients.pop(client_id, None)
             current_room.players.pop(client_id, None)
+            current_room.loading_ready_ids.discard(client_id)
             if current_room.host_id == client_id:
                 rem = list(current_room.players.keys())
                 current_room.host_id = rem[0] if rem else None
