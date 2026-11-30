@@ -59,6 +59,20 @@ const mobileControls = document.getElementById('mobile-controls');
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
+// Palet rotasi warna kontras agar tiap player mudah dibedakan
+const PLAYER_HUE_SLOTS = [
+  0,    // Warna asli (Oranye/Kuning hangat)
+  195,  // Biru Cyan
+  115,  // Hijau Terang
+  315,  // Pink / Magenta
+  260,  // Ungu
+  35,   // Emas / Kuning Cerah
+  160,  // Tosca / Emerald
+  345,  // Merah Terang
+  225,  // Biru Royal
+  75    // Hijau Lime
+];
+
 const spriteBank = {
   loaded: false,
   walk: [],
@@ -183,13 +197,16 @@ spriteSheetImg.crossOrigin = 'anonymous';
 spriteSheetImg.onload = () => sliceSpriteSheet(spriteSheetImg);
 spriteSheetImg.src = SPRITE_SHEET_URL;
 
-function getHueShiftForEntity(ent) {
+function getHueShiftForEntity(ent, slotIndex = null) {
+  if (typeof slotIndex === 'number' && slotIndex >= 0) {
+    return PLAYER_HUE_SLOTS[slotIndex % PLAYER_HUE_SLOTS.length];
+  }
   const seedStr = String(ent.id || ent.name || '0');
   let hash = 0;
   for (let i = 0; i < seedStr.length; i++) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) % 360;
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
   }
-  return (hash * 47 + 28) % 360;
+  return PLAYER_HUE_SLOTS[hash % PLAYER_HUE_SLOTS.length];
 }
 
 function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
@@ -213,7 +230,7 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
   out.width = baseFrame.width;
   out.height = baseFrame.height;
   const oCtx = out.getContext('2d');
-  oCtx.filter = `hue-rotate(${normHue}deg) saturate(1.12)`;
+  oCtx.filter = `hue-rotate(${normHue}deg) saturate(1.45) contrast(1.05)`;
   oCtx.drawImage(baseFrame, 0, 0);
   oCtx.filter = 'none';
 
@@ -990,8 +1007,30 @@ function handleState(state) {
     if (state.modeIndex >= 2 && ent.eliminated && state.phase !== 'PODIUM') {
       continue;
     }
-
     activeIds.add(ent.id);
+  }
+
+  // Kumpulkan hue yang sudah dipakai entitas aktif agar tiap player mendapat warna berbeda
+  const usedHues = new Set(
+    Object.entries(renderEntities)
+      .filter(([id]) => activeIds.has(id))
+      .map(([, e]) => e.hueShift)
+      .filter(h => typeof h === 'number')
+  );
+
+  function pickUniquePlayerHue(ent) {
+    for (const h of PLAYER_HUE_SLOTS) {
+      if (!usedHues.has(h)) {
+        usedHues.add(h);
+        return h;
+      }
+    }
+    return getHueShiftForEntity(ent);
+  }
+
+  for (const ent of state.entities) {
+    if (!activeIds.has(ent.id)) continue;
+
     if (!renderEntities[ent.id]) {
       renderEntities[ent.id] = {
         ...ent,
@@ -1001,7 +1040,7 @@ function handleState(state) {
         animTimer: Math.random() * 10,
         punchProgress: 0,
         punchActive: false,
-        hueShift: getHueShiftForEntity(ent)
+        hueShift: pickUniquePlayerHue(ent)
       };
     } else {
       const re = renderEntities[ent.id];
@@ -1024,7 +1063,7 @@ function handleState(state) {
       }
 
       if (typeof re.hueShift !== 'number') {
-        re.hueShift = getHueShiftForEntity(ent);
+        re.hueShift = pickUniquePlayerHue(ent);
       }
       Object.assign(re, ent);
     }
