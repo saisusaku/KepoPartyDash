@@ -172,6 +172,28 @@ class GameRoom:
         # Ronde 4
         self.shrink_margin = 0.0
 
+    def make_unique_player_name(self, desired_name: str, exclude_id: str | None = None) -> tuple[str, bool]:
+        base = (desired_name or "Player").strip()[:14] or "Player"
+        existing = {
+            str(p.get("name", "")).strip().lower()
+            for pid, p in self.players.items()
+            if pid != exclude_id
+        }
+        if base.lower() not in existing:
+            return base, False
+
+        counter = 2
+        while counter < 999:
+            suffix = f"_{counter}"
+            trimmed = base[: max(1, 14 - len(suffix))]
+            candidate = f"{trimmed}{suffix}"
+            if candidate.lower() not in existing:
+                return candidate, True
+            counter += 1
+
+        fallback = f"{base[:10]}_{random.randint(100, 999)}"
+        return fallback[:14], True
+
     def emit_fx(self, fx_type: str, x: float, y: float, color: str) -> None:
         self.pending_fx.append({
             "type": fx_type,
@@ -357,6 +379,7 @@ class GameRoom:
         self.stay_on_podium = False
 
         active_human_participants = 0
+        observer_ids = set()
         for idx, pid in enumerate(human_ids):
             old = self.players[pid]
             old_sc = old.get("score", 0) if carry_scores else 0
@@ -365,7 +388,9 @@ class GameRoom:
             is_obs = bool(old.get("isObserver", False))
             old["isAdmin"] = is_adm
             old["isObserver"] = is_obs
-            if not is_obs:
+            if is_obs:
+                observer_ids.add(pid)
+            else:
                 active_human_participants += 1
             self.players[pid] = self.make_entity(
                 pid,
@@ -405,8 +430,8 @@ class GameRoom:
         self.phase = "STAGE_LOADING"
         self.timer = STAGE_LOADING_DURATION
         self.loading_elapsed = 0.0
-        self.loading_ready_ids = set()
-        self.loading_session_key = f"{self.room_code}_r{self.round_number}_m{self.mode_index}_{int(time.monotonic() * 1000)}"
+        self.loading_ready_ids = set(observer_ids)
+        self.loading_session_key = f"{self.room_code}_r{self.round_number}_stage{self.mode_index}"
 
 
 rooms: Dict[str, GameRoom] = {
@@ -420,6 +445,7 @@ def get_rooms_summary() -> List[dict]:
             "roomCode": code,
             "roomName": r.room_name,
             "onlinePlayers": len(r.players),
+            "playerNames": [p.get("name", "") for p in r.players.values() if p.get("name")],
             "minPlayers": MIN_ONLINE_PLAYERS,
             "phase": r.phase,
             "roundNumber": r.round_number,
@@ -922,6 +948,8 @@ async def room_loop(r: GameRoom) -> None:
                 r.timer = max(0.0, STAGE_LOADING_DURATION - r.loading_elapsed)
                 for p in human_list:
                     p["input"] = empty_input()
+                    if p.get("isObserver"):
+                        r.loading_ready_ids.add(p["id"])
 
                 active_human_ids = set(r.players.keys())
                 all_humans_ready = active_human_ids.issubset(r.loading_ready_ids)
@@ -1179,6 +1207,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({
                     "type": "joined",
                     "id": client_id,
+                    "name": clean_name,
                     "roomCode": current_room.room_code,
                     "roomName": current_room.room_name,
                     "isBotMode": True,
@@ -1215,14 +1244,16 @@ async def websocket_endpoint(ws: WebSocket):
                     current_room.host_id = client_id
 
                 raw_name = str(msg.get("name", "Player"))
-                clean_name = re.sub(r"[<>]", "", raw_name).strip()[:14] or "Player"
+                sanitized_name = re.sub(r"[<>]", "", raw_name).strip()[:14] or "Player"
+                unique_name, _was_adjusted = current_room.make_unique_player_name(sanitized_name, exclude_id=client_id)
+
                 is_host = (current_room.host_id == client_id)
-                is_admin = bool(msg.get("isAdmin", False)) or is_host or clean_name.lower().startswith("admin")
+                is_admin = bool(msg.get("isAdmin", False)) or is_host or unique_name.lower().startswith("admin")
 
                 idx = len(current_room.players)
                 current_room.players[client_id] = current_room.make_entity(
                     client_id,
-                    clean_name,
+                    unique_name,
                     False,
                     is_admin,
                     idx,
@@ -1233,6 +1264,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({
                     "type": "joined",
                     "id": client_id,
+                    "name": unique_name,
                     "roomCode": current_room.room_code,
                     "roomName": current_room.room_name,
                     "isBotMode": False,
