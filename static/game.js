@@ -57,11 +57,11 @@ const mobileControls = document.getElementById('mobile-controls');
 // SISTEM MUSIK LOOPING (BGM) DARI /static/
 // ============================================================================
 const BGM_TRACKS = {
-  menu: '/static/menuutama.wav',
-  stage1: '/static/stage1.wav',
-  stage2: '/static/stage2.wav',
-  stage3: '/static/stage3.wav',
-  stage4: '/static/stage4.wav'
+  menu: '/static/menuutama.mp3',
+  stage1: '/static/stage1.mp3',
+  stage2: '/static/stage2.mp3',
+  stage3: '/static/stage3.mp3',
+  stage4: '/static/stage4.mp3'
 };
 
 const bgmPlayer = new Audio();
