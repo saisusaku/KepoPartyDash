@@ -106,7 +106,14 @@ function setBgmTrack(trackKey) {
   startBgmPlayback();
 }
 
+function isStageLoadingActive() {
+  return Boolean(typeof stageLoadingState !== 'undefined' && stageLoadingState.active);
+}
+
 function resolveDesiredBgmKey() {
+  if (isStageLoadingActive()) {
+    return 'menu';
+  }
   if (!myId || !serverState) {
     return 'menu';
   }
@@ -244,7 +251,7 @@ stageLoadingOverlay.style.cssText = `
   align-items: center;
   justify-content: center;
   padding: 18px;
-  background: rgba(11, 19, 43, 0.94);
+  background: rgba(11, 19, 43, 0.96);
   backdrop-filter: blur(6px);
 `;
 stageLoadingOverlay.innerHTML = `
@@ -262,7 +269,7 @@ stageLoadingOverlay.innerHTML = `
   ">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
       <div>
-        <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#00F5D4;">MEMUAT STAGE · PANDUAN PERMAINAN</div>
+        <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#00F5D4;">MEMUAT STAGE · MENUNGGU LOADING SELESAI</div>
         <h2 id="stage-guide-title" style="margin:4px 0 0;font-size:20px;font-weight:900;color:#FFCA3A;">STAGE</h2>
       </div>
       <div id="stage-loading-countdown" style="
@@ -326,7 +333,7 @@ stageLoadingOverlay.innerHTML = `
         padding: 14px 16px;
         border: 2px solid rgba(255,255,255,0.12);
       ">
-        <div style="font-size:14px;font-weight:900;color:#FFCA3A;margin-bottom:10px;">CARA BERMAIN</div>
+        <div style="font-size:14px;font-weight:900;color:#FFCA3A;margin-bottom:10px;">PANDUAN & CARA BERMAIN</div>
         <ul id="stage-guide-tips" style="margin:0;padding-left:18px;display:grid;gap:8px;font-size:13.5px;line-height:1.45;color:#E2E8F0;"></ul>
       </div>
     </div>
@@ -394,6 +401,11 @@ function triggerStageLoadingIfNeeded(state) {
   stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
   stageLoadingState.lastTick = performance.now();
 
+  if (typeof clearAllInputs === 'function') {
+    clearAllInputs();
+    if (typeof sendInput === 'function') sendInput();
+  }
+
   const guide = STAGE_GUIDES[stageNum] || STAGE_GUIDES[1];
   document.getElementById('stage-guide-title').textContent = guide.title;
   document.getElementById('stage-guide-controls').textContent = guide.controls;
@@ -409,10 +421,11 @@ function triggerStageLoadingIfNeeded(state) {
   imgEl.src = guide.screenshot;
 
   stageLoadingOverlay.style.display = 'flex';
+  syncBgmWithGameState();
 }
 
 function updateStageLoadingAndEliminated(dt, meEnt) {
-  // 1. Update Stage Loading 10 detik
+  // 1. Update Stage Loading 10 detik (game menunggu loading selesai & BGM menuutama.mp3 diputar)
   if (stageLoadingState.active) {
     stageLoadingState.remaining = Math.max(0, stageLoadingState.remaining - dt);
     const rem = stageLoadingState.remaining;
@@ -420,10 +433,17 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 
     document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
     document.getElementById('stage-loading-bar').style.width = `${pct}%`;
+    centerBanner.classList.add('hidden');
+    setBgmTrack('menu');
 
     if (rem <= 0 || (serverState && (serverState.phase === 'LOBBY' || serverState.phase === 'PODIUM'))) {
       stageLoadingState.active = false;
       stageLoadingOverlay.style.display = 'none';
+      syncBgmWithGameState();
+      if (serverState && serverState.phase === 'COUNTDOWN') {
+        centerBanner.classList.remove('hidden');
+        centerBanner.textContent = serverState.timer > 0 ? `${serverState.modeName}\n${serverState.timer}` : 'MULAI!';
+      }
     }
   } else {
     stageLoadingOverlay.style.display = 'none';
@@ -431,6 +451,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 
   // 2. Update Banner ELIMINATED besar selama 3 detik sebelum memantau pihak lain
   const isNowEliminated = Boolean(
+    !stageLoadingState.active &&
     meEnt &&
     meEnt.eliminated &&
     serverState &&
@@ -448,7 +469,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     eliminatedBannerState.active = false;
     eliminatedBannerState.remaining = 0;
     eliminatedBigBanner.style.display = 'none';
-    return false; // Tidak sedang menahan spectator
+    return false;
   }
 
   if (eliminatedBannerState.active) {
@@ -462,7 +483,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
       eliminatedBigBanner.style.display = 'none';
       return false;
     }
-    return true; // Masih dalam masa tampil 3 detik ELIMINATED sebelum memantau pihak lain
+    return true;
   }
 
   eliminatedBigBanner.style.display = 'none';
@@ -995,7 +1016,7 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
 }
 
 function drawCardClueBanner(state) {
-  if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING') return;
+  if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING' || isStageLoadingActive()) return;
 
   const isCompact = canvas.width < 820;
   const tw = isCompact
@@ -1266,6 +1287,7 @@ function renderPodium(state) {
 
 let audioCtx = null;
 function playTone(type) {
+  if (isStageLoadingActive()) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const osc = audioCtx.createOscillator();
@@ -1343,7 +1365,7 @@ function sendWs(obj) {
 function sendInput() {
   if (!myId) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearAllInputs();
     sendWs({ type: 'input', ...input });
     return;
@@ -1353,7 +1375,7 @@ function sendInput() {
 
 function applyDirectionalKey(dir, pressed) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearDirectionalInputs();
     return;
   }
@@ -1461,10 +1483,12 @@ fullmapBtn.addEventListener('click', () => {
 });
 
 function triggerHitOrThrownShake(strength = 8) {
+  if (isStageLoadingActive()) return;
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
 
 function spawnParticles(fx) {
+  if (isStageLoadingActive()) return;
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
   }
@@ -1512,8 +1536,8 @@ function syncBallsState(ballsArr) {
 
 function handleState(state) {
   serverState = state;
-  syncBgmWithGameState();
   triggerStageLoadingIfNeeded(state);
+  syncBgmWithGameState();
 
   hudMode.textContent = state.phase === 'LOBBY'
     ? `LOBBY (${(state.onlinePlayers || []).length}/${state.minPlayers || 5})`
@@ -1532,7 +1556,7 @@ function handleState(state) {
   renderPodium(state);
   syncBallsState(state.balls);
 
-  if (state.fx && state.fx.length > 0) {
+  if (state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
     const meEntity = state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
       spawnParticles(item);
@@ -1545,7 +1569,7 @@ function handleState(state) {
     }
   }
 
-  if (state.phase === 'COUNTDOWN') {
+  if (state.phase === 'COUNTDOWN' && !isStageLoadingActive()) {
     centerBanner.classList.remove('hidden');
     centerBanner.textContent = state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!';
   } else {
@@ -1603,7 +1627,7 @@ function handleState(state) {
       }
       re.punchActive = finishedR1 ? false : Boolean(ent.punchAnimTimer);
 
-      if (isPlayerMe(ent) && !finishedR1) {
+      if (isPlayerMe(ent) && !finishedR1 && !isStageLoadingActive()) {
         const prevSpeed = Math.hypot(re.vx || 0, re.vy || 0);
         const currSpeed = Math.hypot(ent.vx || 0, ent.vy || 0);
         const gotSlipped = Boolean(ent.slipTimer) && !re.slipTimer;
@@ -1638,6 +1662,7 @@ function handleState(state) {
 }
 
 function triggerPunchVisual() {
+  if (isStageLoadingActive()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (meEnt && !meEnt.eliminated && !isRound1Finished(meEnt)) {
     const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
@@ -1650,6 +1675,11 @@ function triggerPunchVisual() {
 
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === playerNameInput || document.activeElement === roomCodeInput || document.activeElement === roomTitleInput) return;
+
+  if (isStageLoadingActive()) {
+    clearAllInputs();
+    return;
+  }
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (meEnt && (meEnt.eliminated || isRound1Finished(meEnt))) {
@@ -1699,7 +1729,7 @@ window.addEventListener('keyup', (e) => {
 document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
   input.punch = true;
   sendInput();
   triggerPunchVisual();
@@ -1711,7 +1741,7 @@ document.getElementById('btn-punch').addEventListener('touchend', () => {
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
   input.jump = true; sendInput();
 });
 document.getElementById('btn-jump').addEventListener('touchend', () => {
@@ -1721,7 +1751,7 @@ document.getElementById('btn-jump').addEventListener('touchend', () => {
 document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) return;
   input.dash = true; sendInput();
 });
 document.getElementById('btn-dash').addEventListener('touchend', () => {
@@ -1743,7 +1773,7 @@ const analogState = {
 
 function updateAnalogDirection(dx, dy) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearAllInputs();
     sendInput();
     return;
@@ -1769,7 +1799,7 @@ function updateAnalogDirection(dx, dy) {
 }
 
 canvas.addEventListener('touchstart', (e) => {
-  if (!myId || analogState.active) return;
+  if (!myId || analogState.active || isStageLoadingActive()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -1824,7 +1854,7 @@ canvas.addEventListener('touchend', releaseAnalog);
 canvas.addEventListener('touchcancel', releaseAnalog);
 
 function drawTouchAnalog() {
-  if (!myId) return;
+  if (!myId || isStageLoadingActive()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -2395,6 +2425,7 @@ function loop(now) {
     const specTargets = getSpectatableEntities();
 
     if (
+      !isStageLoadingActive() &&
       !holdingEliminatedBanner &&
       isDeadOrFinishedR1 &&
       specTargets.length > 0 &&
