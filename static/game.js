@@ -73,6 +73,13 @@ const PLAYER_HUE_SLOTS = [
   75    // Hijau Lime
 ];
 
+const DEFAULT_CARD_BOUNDS = {
+  minX: 552.0,
+  maxX: 1648.0,
+  minY: 228.0,
+  maxY: 647.0
+};
+
 const spriteBank = {
   loaded: false,
   walk: [],
@@ -357,6 +364,39 @@ function isRound1Finished(ent) {
   return false;
 }
 
+// Batas area 12 panel di Ronde 3
+function getRound3CardBounds(state) {
+  if (state && state.cardBounds) {
+    return state.cardBounds;
+  }
+  if (state && state.panels && state.panels.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pn of state.panels) {
+      minX = Math.min(minX, pn.x);
+      maxX = Math.max(maxX, pn.x + pn.w);
+      minY = Math.min(minY, pn.y);
+      maxY = Math.max(maxY, pn.y + pn.h);
+    }
+    if (isFinite(minX) && isFinite(maxX) && isFinite(minY) && isFinite(maxY)) {
+      return { minX, maxX, minY, maxY };
+    }
+  }
+  return DEFAULT_CARD_BOUNDS;
+}
+
+function clampEntityToRound3Bounds(ent, state) {
+  if (!ent || !state || state.modeIndex !== 3) return;
+  const b = getRound3CardBounds(state);
+  const rad = ent.radius || 20;
+  ent.x = Math.max(b.minX + rad, Math.min(b.maxX - rad, ent.x));
+  ent.y = Math.max(b.minY + rad, Math.min(b.maxY - rad, ent.y));
+  ent.rx = Math.max(b.minX + rad, Math.min(b.maxX - rad, ent.rx));
+  ent.ry = Math.max(b.minY + rad, Math.min(b.maxY - rad, ent.ry));
+}
+
 // Map selalu menggunakan tata letak desktop (horizontal 2200x760)
 function isVerticalLayout() {
   return false;
@@ -530,41 +570,49 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.restore();
 }
 
+// Banner info kartu yang dicari dibuat hover / menempel di bagian atas layar (screen-space)
 function drawCardClueBanner(state) {
-  const tv = state.tvBig || { x: 860, y: 112, w: 480, h: 92 };
-  const tx = tv.x;
-  const ty = tv.y;
-  const tw = tv.w;
-  const th = tv.h;
+  if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING') return;
+
+  const tw = Math.min(480, Math.max(300, canvas.width - 44));
+  const th = 76;
+  const tx = (canvas.width - tw) * 0.5;
+  const ty = 58;
 
   ctx.save();
-  ctx.fillStyle = '#1D2D44';
-  roundRectPath(ctx, tx - 6, ty - 4, tw + 12, th + 8, 18);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 5;
+
+  ctx.fillStyle = 'rgba(29, 45, 68, 0.96)';
+  roundRectPath(ctx, tx, ty, tw, th, 16);
   ctx.fill();
-  ctx.lineWidth = 4;
+
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#FFCA3A';
   ctx.stroke();
 
   if (state.cardPhase === 'SEARCH_5S' && state.targetIcon) {
-    drawIconArt(ctx, state.targetIcon, tx + 58, ty + th * 0.5, 42);
+    drawIconArt(ctx, state.targetIcon, tx + 44, ty + th * 0.5, 38);
 
-    ctx.fillStyle = '#FFCA3A';
-    ctx.font = '900 18px Segoe UI, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 102, ty + 34);
-
-    ctx.fillStyle = '#00F5D4';
-    ctx.font = '800 14px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU TERTUTUP · SISA WAKTU: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 102, ty + 62);
-  } else {
     ctx.fillStyle = '#FFCA3A';
     ctx.font = '900 17px Segoe UI, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CARI KARTU: ${state.targetIcon} (2 LOKASI)`, tx + 82, ty + 30);
+
+    ctx.fillStyle = '#00F5D4';
+    ctx.font = '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`WAKTU MENCARI (10s) · SISA: ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + 82, ty + 54);
+  } else {
+    ctx.fillStyle = '#FFCA3A';
+    ctx.font = '900 16px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`MENGACAK KARTU ${state.cardRound || 1}/${state.maxCardRounds || 5} — INGAT GAMBARNYA!`, tx + tw * 0.5, ty + 36);
+    ctx.fillText(`HAFALKAN GAMBAR KARTU (${state.cardRound || 1}/${state.maxCardRounds || 5})`, tx + tw * 0.5, ty + 30);
 
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '800 14px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU AKAN TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 64);
+    ctx.font = '800 13px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + 54);
   }
 
   ctx.restore();
@@ -572,6 +620,24 @@ function drawCardClueBanner(state) {
 
 function drawCardPanels(state) {
   if (!state || !state.panels) return;
+  const bounds = getRound3CardBounds(state);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 202, 58, 0.75)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([12, 8]);
+  roundRectPath(
+    ctx,
+    bounds.minX - 8,
+    bounds.minY - 8,
+    (bounds.maxX - bounds.minX) + 16,
+    (bounds.maxY - bounds.minY) + 16,
+    18
+  );
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
   state.panels.forEach((pn, idx) => {
     const isClosed = Boolean(pn.flipped);
     roundRectPath(ctx, pn.x, pn.y, pn.w, pn.h, 14);
@@ -1117,6 +1183,7 @@ function handleState(state) {
         re.punchProgress = 0;
         re.punchAnimTimer = 0;
       }
+      clampEntityToRound3Bounds(re, state);
     }
 
     if (isPlayerMe(ent)) {
@@ -1511,7 +1578,6 @@ function drawArena() {
       drawFancyBasket(serverState.basket);
     }
   } else if (activeMode === 3) {
-    drawCardClueBanner(serverState);
     drawCardPanels(serverState);
   } else if (activeMode === 4) {
     const m = serverState ? (serverState.shrinkMargin || 0) : 0;
@@ -1632,6 +1698,8 @@ function drawCharacter(ent, dt) {
     ent.ry += (ent.y - ent.ry) * Math.min(1, dt * 16);
     ent.rz += (ent.z - ent.rz) * Math.min(1, dt * 20);
   }
+
+  clampEntityToRound3Bounds(ent, serverState);
 
   if (ent.punchProgress > 0) {
     ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
@@ -1941,6 +2009,7 @@ function loop(now) {
   }
 
   updateAndDrawParticles(dt);
+  drawCardClueBanner(serverState);
   drawPodiumSideWalkers(dt);
   drawTouchAnalog();
   requestAnimationFrame(loop);
