@@ -1,6 +1,39 @@
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
+// Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
+(function enforceMobileViewportFit() {
+  let vpMeta = document.querySelector('meta[name="viewport"]');
+  if (!vpMeta) {
+    vpMeta = document.createElement('meta');
+    vpMeta.name = 'viewport';
+    document.head.appendChild(vpMeta);
+  }
+  vpMeta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+
+  const styleFix = document.createElement('style');
+  styleFix.textContent = `
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      touch-action: none;
+    }
+  `;
+  document.head.appendChild(styleFix);
+})();
+
 const joinScreen = document.getElementById('join-screen');
 const joinForm = document.getElementById('join-form');
 const playerNameInput = document.getElementById('player-name');
@@ -57,15 +90,109 @@ const dashFill = document.getElementById('dash-fill');
 const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 const punchBtnEl = document.getElementById('btn-punch');
+const jumpBtnEl = document.getElementById('btn-jump');
+const dashBtnEl = document.getElementById('btn-dash');
 
 if (dashBarWrap) {
   dashBarWrap.classList.add('hidden');
   dashBarWrap.style.display = 'none';
 }
-if (punchBtnEl) {
-  punchBtnEl.classList.remove('hidden');
-  punchBtnEl.style.display = '';
+
+// ============================================================================
+// LAYOUT KONTROLER GAYA MOBA DI POJOK KANAN ATAS
+// ============================================================================
+function applyMobaControllerLayout() {
+  if (!mobileControls) return;
+
+  mobileControls.style.cssText = `
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
+    right: calc(env(safe-area-inset-right, 0px) + 16px);
+    bottom: auto;
+    left: auto;
+    width: 158px;
+    height: 146px;
+    z-index: 42;
+    pointer-events: none;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+  `;
+
+  if (punchBtnEl) {
+    punchBtnEl.classList.remove('hidden');
+    punchBtnEl.textContent = 'PUKUL';
+    punchBtnEl.style.cssText = `
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      border: 3.5px solid #1D2D44;
+      background: radial-gradient(circle at 32% 30%, #FF8FA3, #FF595E 72%);
+      color: #FFFFFF;
+      font: 900 13px/1 'Segoe UI', sans-serif;
+      letter-spacing: 0.4px;
+      box-shadow: 0 5px 0 #1D2D44, 0 8px 18px rgba(0, 0, 0, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+      padding: 0;
+    `;
+  }
+
+  if (jumpBtnEl) {
+    jumpBtnEl.classList.remove('hidden');
+    jumpBtnEl.textContent = 'LOMPAT';
+    jumpBtnEl.style.cssText = `
+      position: absolute;
+      right: 16px;
+      top: 0;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 3px solid #1D2D44;
+      background: radial-gradient(circle at 32% 30%, #FFE66D, #FFCA3A 75%);
+      color: #1D2D44;
+      font: 900 10px/1 'Segoe UI', sans-serif;
+      box-shadow: 0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+      padding: 0;
+    `;
+  }
+
+  if (dashBtnEl) {
+    dashBtnEl.classList.remove('hidden');
+    dashBtnEl.textContent = 'DASH';
+    dashBtnEl.style.cssText = `
+      position: absolute;
+      left: 16px;
+      bottom: 14px;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 3px solid #1D2D44;
+      background: radial-gradient(circle at 32% 30%, #72EFDD, #00BBF9 75%);
+      color: #1D2D44;
+      font: 900 10.5px/1 'Segoe UI', sans-serif;
+      box-shadow: 0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+      padding: 0;
+    `;
+  }
 }
+applyMobaControllerLayout();
 
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
 
@@ -1242,10 +1369,20 @@ function getViewBounds() {
 
 function getBaseZoom() {
   const bounds = getViewBounds();
-  if (canvas.width < 820) {
-    return Math.max(0.58, Math.min(1.0, canvas.height / bounds.h));
+  const isMobileScreen = ('ontouchstart' in window) || canvas.width <= 960;
+  if (!isMobileScreen) {
+    return 1.0;
   }
-  return 1.0;
+
+  // Sesuaikan skala tinggi arena ke layar HP + jaga lebar pandang tetap lega
+  const heightFit = canvas.height / bounds.h;
+  const widthComfort = canvas.width / 1180;
+  if (canvas.height >= canvas.width) {
+    // Portrait HP: pastikan arena tidak kebesaran & mudah dipantau
+    return Math.max(0.46, Math.min(0.75, Math.min(heightFit * 0.88, widthComfort * 1.15)));
+  }
+  // Landscape HP: pas penuh vertikal terhadap tinggi viewport HP
+  return Math.max(0.52, Math.min(1.0, heightFit));
 }
 
 function isPlayerMe(ent) {
@@ -1409,11 +1546,11 @@ function drawCardClueBanner(state) {
 
   const isCompact = canvas.width < 820;
   const tw = isCompact
-    ? Math.min(360, canvas.width - 28)
+    ? Math.min(340, canvas.width - 28)
     : Math.min(480, Math.max(300, canvas.width - 44));
-  const th = isCompact ? 64 : 76;
+  const th = isCompact ? 62 : 76;
   const tx = (canvas.width - tw) * 0.5;
-  const ty = isCompact ? 116 : 58;
+  const ty = isCompact ? 104 : 58;
 
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -1770,10 +1907,21 @@ function playTone(type) {
 }
 
 function resizeCanvas() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
+  const vv = window.visualViewport;
+  const w = vv ? Math.round(vv.width) : window.innerWidth;
+  const h = vv ? Math.round(vv.height) : window.innerHeight;
+  canvas.width = w;
+  canvas.height = h;
+  if (typeof syncAnalogAnchor === 'function') {
+    syncAnalogAnchor();
+  }
+  applyMobaControllerLayout();
 }
 window.addEventListener('resize', resizeCanvas);
+window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 80));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resizeCanvas);
+}
 resizeCanvas();
 
 const input = { up: false, down: false, left: false, right: false, jump: false, dash: false, punch: false };
@@ -1953,20 +2101,18 @@ function connectSocket() {
       joinScreen.classList.add('hidden');
       hud.classList.remove('hidden');
       syncOnlinePanelVisibility();
+      resizeCanvas();
 
       if (dashBarWrap) {
         dashBarWrap.classList.add('hidden');
         dashBarWrap.style.display = 'none';
-      }
-      if (punchBtnEl) {
-        punchBtnEl.classList.remove('hidden');
-        punchBtnEl.style.display = '';
       }
 
       if (isObserverMode || isAdminMode) {
         mobileControls.classList.add('hidden');
       } else {
         mobileControls.classList.remove('hidden');
+        applyMobaControllerLayout();
       }
 
       if (isAdminMode || isObserverMode) {
@@ -2265,38 +2411,64 @@ if (punchBtnEl) {
   punchBtnEl.addEventListener('mouseleave', handlePunchRelease);
 }
 
-document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
-  input.jump = true; sendInput();
-}, { passive: false });
-document.getElementById('btn-jump').addEventListener('touchend', () => {
-  input.jump = false; sendInput();
-});
+if (jumpBtnEl) {
+  jumpBtnEl.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
+    if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+    input.jump = true;
+    sendInput();
+  }, { passive: false });
+  jumpBtnEl.addEventListener('touchend', () => {
+    input.jump = false;
+    sendInput();
+  });
+  jumpBtnEl.addEventListener('touchcancel', () => {
+    input.jump = false;
+    sendInput();
+  });
+}
 
-document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
-  input.dash = true; sendInput();
-}, { passive: false });
-document.getElementById('btn-dash').addEventListener('touchend', () => {
-  input.dash = false; sendInput();
-});
+if (dashBtnEl) {
+  dashBtnEl.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
+    if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+    input.dash = true;
+    sendInput();
+  }, { passive: false });
+  dashBtnEl.addEventListener('touchend', () => {
+    input.dash = false;
+    sendInput();
+  });
+  dashBtnEl.addEventListener('touchcancel', () => {
+    input.dash = false;
+    sendInput();
+  });
+}
 
 // ============================================================================
-// ANALOG ARAH SENTUH (SESUAI ARAH DESKTOP)
+// ANALOG ARAH SENTUH FIXED DI POJOK KIRI BAWAH
 // ============================================================================
 const analogState = {
   active: false,
   touchId: null,
-  originX: 0,
+  originX: 84,
   originY: 0,
-  knobX: 0,
+  knobX: 84,
   knobY: 0,
-  maxRadius: 54
+  maxRadius: 52
 };
+
+function syncAnalogAnchor() {
+  analogState.originX = 84;
+  analogState.originY = Math.max(140, canvas.height - 84);
+  if (!analogState.active) {
+    analogState.knobX = analogState.originX;
+    analogState.knobY = analogState.originY;
+  }
+}
+syncAnalogAnchor();
 
 function updateAnalogDirection(dx, dy) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
@@ -2325,21 +2497,31 @@ function updateAnalogDirection(dx, dy) {
   sendInput();
 }
 
+function applyAnalogTouchPoint(clientX, clientY) {
+  const rawDx = clientX - analogState.originX;
+  const rawDy = clientY - analogState.originY;
+  const dist = Math.hypot(rawDx, rawDy);
+  const clamped = Math.min(dist, analogState.maxRadius);
+  const angle = Math.atan2(rawDy, rawDx);
+
+  analogState.knobX = analogState.originX + Math.cos(angle) * clamped;
+  analogState.knobY = analogState.originY + Math.sin(angle) * clamped;
+  updateAnalogDirection(rawDx, rawDy);
+}
+
 canvas.addEventListener('touchstart', (e) => {
   if (!myId || analogState.active || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
+  syncAnalogAnchor();
   for (const t of e.changedTouches) {
-    if (t.clientX < canvas.width * 0.52 && t.clientY > canvas.height * 0.35) {
+    const distFromAnchor = Math.hypot(t.clientX - analogState.originX, t.clientY - analogState.originY);
+    if (distFromAnchor <= analogState.maxRadius + 46) {
       e.preventDefault();
       analogState.active = true;
       analogState.touchId = t.identifier;
-      analogState.originX = t.clientX;
-      analogState.originY = t.clientY;
-      analogState.knobX = t.clientX;
-      analogState.knobY = t.clientY;
-      updateAnalogDirection(0, 0);
+      applyAnalogTouchPoint(t.clientX, t.clientY);
       break;
     }
   }
@@ -2350,15 +2532,7 @@ canvas.addEventListener('touchmove', (e) => {
   for (const t of e.changedTouches) {
     if (t.identifier === analogState.touchId) {
       e.preventDefault();
-      const rawDx = t.clientX - analogState.originX;
-      const rawDy = t.clientY - analogState.originY;
-      const dist = Math.hypot(rawDx, rawDy);
-      const clamped = Math.min(dist, analogState.maxRadius);
-      const angle = Math.atan2(rawDy, rawDx);
-
-      analogState.knobX = analogState.originX + Math.cos(angle) * clamped;
-      analogState.knobY = analogState.originY + Math.sin(angle) * clamped;
-      updateAnalogDirection(rawDx, rawDy);
+      applyAnalogTouchPoint(t.clientX, t.clientY);
       break;
     }
   }
@@ -2370,6 +2544,7 @@ function releaseAnalog(e) {
     if (t.identifier === analogState.touchId) {
       analogState.active = false;
       analogState.touchId = null;
+      syncAnalogAnchor();
       clearDirectionalInputs();
       sendInput();
       break;
@@ -2385,29 +2560,30 @@ function drawTouchAnalog() {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
-  const showHint = ('ontouchstart' in window) || canvas.width < 820;
+  const showHint = ('ontouchstart' in window) || canvas.width <= 960;
   if (!showHint && !analogState.active) return;
 
-  const baseX = analogState.active ? analogState.originX : 105;
-  const baseY = analogState.active ? analogState.originY : Math.max(150, canvas.height - 135);
+  syncAnalogAnchor();
+  const baseX = analogState.originX;
+  const baseY = analogState.originY;
   const knobX = analogState.active ? analogState.knobX : baseX;
   const knobY = analogState.active ? analogState.knobY : baseY;
 
   ctx.save();
-  ctx.globalAlpha = analogState.active ? 0.85 : 0.42;
+  ctx.globalAlpha = analogState.active ? 0.88 : 0.56;
 
   ctx.fillStyle = '#1D2D44';
   ctx.beginPath();
   ctx.arc(baseX, baseY, analogState.maxRadius, 0, Math.PI * 2);
   ctx.fill();
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#FFCA3A';
   ctx.stroke();
 
-  ctx.globalAlpha = analogState.active ? 0.95 : 0.65;
+  ctx.globalAlpha = analogState.active ? 0.96 : 0.78;
   ctx.fillStyle = '#FFCA3A';
   ctx.beginPath();
-  ctx.arc(knobX, knobY, 24, 0, Math.PI * 2);
+  ctx.arc(knobX, knobY, 23, 0, Math.PI * 2);
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = '#1D2D44';
