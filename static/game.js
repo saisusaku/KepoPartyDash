@@ -1,6 +1,9 @@
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
 
+const MAX_PARTICIPANTS = 30;
+const CULL_MARGIN = 160;
+
 // Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
   let vpMeta = document.querySelector('meta[name="viewport"]');
@@ -99,7 +102,7 @@ if (dashBarWrap) {
 }
 
 // ============================================================================
-// ANALOG STATE & LAYOUT KONTROLER MOBA (DIDEKLARASIKAN SEBELUM RESIZE)
+// ANALOG STATE & LAYOUT KONTROLER MOBA (KIRI BAWAH & KANAN BAWAH)
 // ============================================================================
 const analogState = {
   active: false,
@@ -233,7 +236,7 @@ applyMobaControllerLayout();
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
 
 // ============================================================================
-// SIDE TAB MENU (ONLINE VS BOT), ADMIN OTOMATIS & VALIDASI NAMA UNIK ONLINE
+// SIDE TAB MENU (ONLINE VS BOT 30), ADMIN OTOMATIS & VALIDASI NAMA UNIK
 // ============================================================================
 let activeMenuTab = 'online';
 let latestRoomsList = [];
@@ -405,7 +408,7 @@ function initSideTabsInMenu() {
   const tabBotBtn = document.createElement('button');
   tabBotBtn.type = 'button';
   tabBotBtn.id = 'tab-mode-bot';
-  tabBotBtn.textContent = '🤖 VS BOT (50)';
+  tabBotBtn.textContent = `🤖 VS BOT (${MAX_PARTICIPANTS})`;
 
   const styleTabBtn = (btn, isActive) => {
     btn.style.cssText = `
@@ -446,9 +449,9 @@ function initSideTabsInMenu() {
   });
 
   botSection.innerHTML = `
-    <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT (50 PESERTA)</div>
+    <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT (MAX ${MAX_PARTICIPANTS} PESERTA)</div>
     <div style="font:700 12px/1.4 'Segoe UI',sans-serif;color:#CBD5E1;margin-bottom:12px;">
-      Main langsung melawan bot hingga 50 peserta. Jika mode Admin aktif, nama otomatis Admin dan bukan player.
+      Main langsung melawan bot (maksimal ${MAX_PARTICIPANTS} peserta). Jika mode Admin aktif, nama otomatis Admin dan bukan player.
     </div>
   `;
   if (playBotBtn) {
@@ -892,7 +895,6 @@ function getStageNumberFromState(state) {
   return null;
 }
 
-// Preload & warm-up aset saat fase STAGE_LOADING berjalan agar tidak lag saat mulai
 function preloadStageAssets(stageNum) {
   if (spriteSheetImg && !spriteSheetImg.complete) {
     spriteSheetImg.src = SPRITE_SHEET_URL;
@@ -1295,6 +1297,29 @@ let animClock = 0;
 
 setBgmTrack('menu');
 
+function getVisibleWorldRect() {
+  if ((isAdminMode || isObserverMode) && fullMapView) {
+    return {
+      minX: -world.width,
+      maxX: world.width * 2,
+      minY: -world.height,
+      maxY: world.height * 2
+    };
+  }
+  const z = camera.zoom || 1;
+  const left = camera.x - CULL_MARGIN;
+  const right = camera.x + canvas.width / z + CULL_MARGIN;
+  const top = camera.y - CULL_MARGIN;
+  const bottom = camera.y + canvas.height / z + CULL_MARGIN;
+  return { minX: left, maxX: right, minY: top, maxY: bottom };
+}
+
+function isRectVisible(x, y, halfW, halfH = halfW) {
+  const vr = getVisibleWorldRect();
+  return (x + halfW) >= vr.minX && (x - halfW) <= vr.maxX &&
+         (y + halfH) >= vr.minY && (y - halfH) <= vr.maxY;
+}
+
 function canShowOnlinePanel(state = serverState) {
   if (!myId) return false;
   if (state && typeof state.showOnlineRoster === 'boolean') {
@@ -1346,6 +1371,7 @@ function returnToMainMenu() {
   serverState = null;
   renderEntities = {};
   renderBalls = [];
+  particles = [];
   fullMapView = false;
   stageLoadingState.active = false;
   stageLoadingState.shownSessions.clear();
@@ -1485,6 +1511,17 @@ function getBaseZoom() {
     return Math.max(0.88, Math.min(1.18, canvas.width / 420));
   }
   return Math.max(0.95, Math.min(1.25, canvas.height / 540));
+}
+
+function getSpectatorZoom() {
+  const isMobileScreen = ('ontouchstart' in window) || canvas.width <= 960;
+  if (!isMobileScreen) {
+    return 0.78;
+  }
+  if (canvas.height >= canvas.width) {
+    return Math.max(0.54, Math.min(0.72, canvas.width / 640));
+  }
+  return Math.max(0.62, Math.min(0.82, canvas.height / 820));
 }
 
 function isPlayerMe(ent) {
@@ -1655,15 +1692,10 @@ function drawCardClueBanner(state) {
   const ty = isCompact ? 104 : 58;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 5;
-
   ctx.fillStyle = 'rgba(29, 45, 68, 0.96)';
   roundRectPath(ctx, tx, ty, tw, th, 16);
   ctx.fill();
 
-  ctx.shadowColor = 'transparent';
   ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#FFCA3A';
   ctx.stroke();
@@ -1718,6 +1750,8 @@ function drawCardPanels(state) {
   ctx.restore();
 
   state.panels.forEach((pn, idx) => {
+    if (!isRectVisible(pn.x + pn.w * 0.5, pn.y + pn.h * 0.5, pn.w * 0.6, pn.h * 0.6)) return;
+
     const isClosed = Boolean(pn.flipped);
     roundRectPath(ctx, pn.x, pn.y, pn.w, pn.h, 14);
     ctx.fillStyle = isClosed ? '#3B28CC' : '#FFFFFF';
@@ -1753,6 +1787,7 @@ function drawCardPanels(state) {
 }
 
 function drawFancyBasket(bk) {
+  if (!isRectVisible(bk.x, bk.y, bk.r + 60, bk.r + 60)) return;
   const pulse = Math.sin(animClock * 5) * 3;
   const r = bk.r;
 
@@ -2074,6 +2109,7 @@ function buildJoinPayload(actionType, extra = {}) {
       name: adminName,
       isAdmin: true,
       isObserver: true,
+      maxParticipants: MAX_PARTICIPANTS,
       ...extra,
       roomCode: codeVal
     };
@@ -2095,6 +2131,7 @@ function buildJoinPayload(actionType, extra = {}) {
     name: nameVal,
     isAdmin: false,
     isObserver: false,
+    maxParticipants: MAX_PARTICIPANTS,
     ...extra,
     roomCode: codeVal
   };
@@ -2257,22 +2294,25 @@ function triggerHitOrThrownShake(strength = 8) {
 
 function spawnParticles(fx) {
   if (isStageLoadingActive()) return;
+  if (!isRectVisible(fx.x || 0, fx.y || 0, 140, 140)) return;
+  if (particles.length > 90) return;
+
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
   }
-  const count = fx.type === 'finish' ? 24 : 12;
+  const count = fx.type === 'finish' ? 14 : 7;
   for (let i = 0; i < count; i++) {
     const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
-    const speed = 70 + Math.random() * 200;
+    const speed = 70 + Math.random() * 180;
     particles.push({
       x: fx.x,
       y: fx.y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      size: 4 + Math.random() * 5,
+      size: 4 + Math.random() * 4,
       color: fx.color || '#FFFFFF',
-      life: 0.45 + Math.random() * 0.25,
-      maxLife: 0.7
+      life: 0.4 + Math.random() * 0.2,
+      maxLife: 0.6
     });
   }
 }
@@ -2703,6 +2743,7 @@ function submitPlayBots() {
   pendingJoinPayload = {
     type: 'play_bots',
     name: nameVal,
+    maxParticipants: MAX_PARTICIPANTS,
     isAdmin: adminFlag,
     isObserver: adminFlag
   };
@@ -2779,39 +2820,42 @@ function drawArena() {
 
   applyWorldTransform();
   const bounds = getViewBounds();
+  const vr = getVisibleWorldRect();
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-  ctx.lineWidth = 3.5;
-  for (let gx = 40; gx < bounds.w; gx += 190) {
-    for (let gy = 30; gy < bounds.h; gy += 150) {
-      const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 12;
+  // Gelombang hanya digambar pada area X/Y yang terlihat di layar
+  const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
+  const endGx = Math.min(bounds.w, vr.maxX);
+  const startGy = Math.max(30, Math.floor(vr.minY / 170) * 170);
+  const endGy = Math.min(bounds.h, vr.maxY);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 3;
+  for (let gx = startGx; gx < endGx; gx += 220) {
+    for (let gy = startGy; gy < endGy; gy += 170) {
+      const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 10;
       ctx.beginPath();
-      ctx.arc(gx + wave, gy, 22, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.arc(gx + wave, gy, 20, 0.2 * Math.PI, 0.8 * Math.PI);
       ctx.stroke();
     }
   }
 
-  for (let bx = 240; bx < bounds.w - 120; bx += 640) {
+  const startBx = Math.max(240, Math.floor(vr.minX / 640) * 640);
+  const endBx = Math.min(bounds.w - 120, vr.maxX);
+  for (let bx = startBx; bx < endBx; bx += 640) {
     const bobTop = Math.sin(animClock * 3 + bx) * 4;
     ctx.fillStyle = '#FF595E';
     ctx.beginPath();
-    ctx.arc(bx, 52 + bobTop, 12, 0, Math.PI * 2);
+    ctx.arc(bx, 52 + bobTop, 11, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(bx, 52 + bobTop, 5, 0, Math.PI * 2);
-    ctx.fill();
 
     const bobBot = Math.sin(animClock * 3 + bx + 1.5) * 4;
     ctx.fillStyle = '#FF595E';
     ctx.beginPath();
-    ctx.arc(bx + 120, 708 + bobBot, 12, 0, Math.PI * 2);
+    ctx.arc(bx + 120, 708 + bobBot, 11, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
   }
 
@@ -2821,82 +2865,96 @@ function drawArena() {
     const br = (serverState && serverState.bridge) || { xStart: 1740, xEnd: 2280, yMin: 275, yMax: 485 };
     const tt = (serverState && serverState.turntable) || { x: 3560, y: 380, radius: 255, angle: 0 };
 
-    ctx.fillStyle = '#C68228';
-    roundRectPath(ctx, 60, world.trackMin + 16, br.xStart - 60, trackH, 20);
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
+    if (vr.maxX >= 60 && vr.minX <= br.xStart) {
+      ctx.fillStyle = '#C68228';
+      roundRectPath(ctx, 60, world.trackMin + 16, br.xStart - 60, trackH, 20);
+      ctx.fill();
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
 
-    ctx.fillStyle = '#FFF3B0';
-    roundRectPath(ctx, 60, world.trackMin, br.xStart - 60, trackH, 20);
-    ctx.fill();
-    ctx.stroke();
-
-    const bridgeW = br.xEnd - br.xStart;
-    const bridgeH = br.yMax - br.yMin;
-    ctx.fillStyle = '#8D5524';
-    roundRectPath(ctx, br.xStart, br.yMin + 12, bridgeW, bridgeH, 12);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
-
-    ctx.fillStyle = '#E09F3E';
-    roundRectPath(ctx, br.xStart, br.yMin, bridgeW, bridgeH, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.strokeStyle = '#1D2D44';
-    ctx.lineWidth = 2.5;
-    for (let px = br.xStart + 28; px < br.xEnd - 10; px += 28) {
-      ctx.beginPath();
-      ctx.moveTo(px, br.yMin + 2);
-      ctx.lineTo(px, br.yMax - 2);
+      ctx.fillStyle = '#FFF3B0';
+      roundRectPath(ctx, 60, world.trackMin, br.xStart - 60, trackH, 20);
+      ctx.fill();
       ctx.stroke();
     }
 
+    if (vr.maxX >= br.xStart && vr.minX <= br.xEnd) {
+      const bridgeW = br.xEnd - br.xStart;
+      const bridgeH = br.yMax - br.yMin;
+      ctx.fillStyle = '#8D5524';
+      roundRectPath(ctx, br.xStart, br.yMin + 12, bridgeW, bridgeH, 12);
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
+
+      ctx.fillStyle = '#E09F3E';
+      roundRectPath(ctx, br.xStart, br.yMin, bridgeW, bridgeH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#1D2D44';
+      ctx.lineWidth = 2.5;
+      const plankStart = Math.max(br.xStart + 28, Math.floor(vr.minX / 28) * 28);
+      const plankEnd = Math.min(br.xEnd - 10, vr.maxX);
+      for (let px = plankStart; px < plankEnd; px += 28) {
+        ctx.beginPath();
+        ctx.moveTo(px, br.yMin + 2);
+        ctx.lineTo(px, br.yMax - 2);
+        ctx.stroke();
+      }
+    }
+
     const rightStart = br.xEnd;
-    const rightW = (world.width - 60) - rightStart;
-    ctx.fillStyle = '#C68228';
-    roundRectPath(ctx, rightStart, world.trackMin + 16, rightW, trackH, 20);
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
+    const rightEnd = world.width - 60;
+    if (vr.maxX >= rightStart && vr.minX <= rightEnd) {
+      const rightW = rightEnd - rightStart;
+      ctx.fillStyle = '#C68228';
+      roundRectPath(ctx, rightStart, world.trackMin + 16, rightW, trackH, 20);
+      ctx.fill();
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
 
-    ctx.fillStyle = '#FFF3B0';
-    roundRectPath(ctx, rightStart, world.trackMin, rightW, trackH, 20);
-    ctx.fill();
-    ctx.stroke();
+      ctx.fillStyle = '#FFF3B0';
+      roundRectPath(ctx, rightStart, world.trackMin, rightW, trackH, 20);
+      ctx.fill();
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = 'rgba(255, 159, 28, 0.22)';
-    ctx.fillRect(2420, world.trackMin + 6, 700, trackH - 12);
-    ctx.fillStyle = '#1D2D44';
-    ctx.font = '900 13px Segoe UI, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TANJAKAN BATU JATUH (MENYEBAR)', 2770, world.trackMin + 24);
+    // Zona batu jatuh diperlebar/lebih lancar agar pemain tidak gampang macet
+    if (vr.maxX >= 2420 && vr.minX <= 3120) {
+      ctx.fillStyle = 'rgba(255, 159, 28, 0.18)';
+      ctx.fillRect(2420, world.trackMin + 6, 700, trackH - 12);
+      ctx.fillStyle = '#1D2D44';
+      ctx.font = '900 13px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('TANJAKAN BATU JATUH (RINGAN)', 2770, world.trackMin + 24);
+    }
 
-    ctx.save();
-    ctx.translate(tt.x, tt.y);
-    ctx.rotate(tt.angle || 0);
-    ctx.fillStyle = '#4CC9F0';
-    ctx.beginPath();
-    ctx.arc(0, 0, tt.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
+    if (isRectVisible(tt.x, tt.y, tt.radius + 40, tt.radius + 40)) {
+      ctx.save();
+      ctx.translate(tt.x, tt.y);
+      ctx.rotate(tt.angle || 0);
+      ctx.fillStyle = '#4CC9F0';
+      ctx.beginPath();
+      ctx.arc(0, 0, tt.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-tt.radius + 14, 0);
-    ctx.lineTo(tt.radius - 14, 0);
-    ctx.moveTo(0, -tt.radius + 14);
-    ctx.lineTo(0, tt.radius - 14);
-    ctx.stroke();
-    ctx.restore();
+      ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-tt.radius + 14, 0);
+      ctx.lineTo(tt.radius - 14, 0);
+      ctx.moveTo(0, -tt.radius + 14);
+      ctx.lineTo(0, tt.radius - 14);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     const cps = (serverState && serverState.checkpoints) || [
       { x: 1680, label: 'CP 1' },
@@ -2905,15 +2963,14 @@ function drawArena() {
     ];
     for (let i = 0; i < cps.length; i++) {
       const cp = cps[i];
+      if (!isRectVisible(cp.x, world.trackMin + trackH * 0.5, 60, trackH)) continue;
       ctx.save();
       ctx.strokeStyle = '#00BBF9';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 8]);
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(cp.x, world.trackMin + 8);
       ctx.lineTo(cp.x, world.trackMax - 8);
       ctx.stroke();
-      ctx.setLineDash([]);
 
       ctx.fillStyle = '#1D2D44';
       roundRectPath(ctx, cp.x - 36, world.trackMin - 28, 72, 22, 8);
@@ -2929,21 +2986,25 @@ function drawArena() {
       ctx.restore();
     }
 
-    ctx.fillStyle = '#1982C4';
-    ctx.fillRect(world.startPos + 30, world.trackMin + 4, 12, trackH - 8);
+    if (isRectVisible(world.startPos + 36, world.trackMin + trackH * 0.5, 30, trackH)) {
+      ctx.fillStyle = '#1982C4';
+      ctx.fillRect(world.startPos + 30, world.trackMin + 4, 12, trackH - 8);
+    }
 
-    const sq = 22;
-    for (let fy = world.trackMin + 4; fy < world.trackMax - 4; fy += sq) {
-      for (let col = 0; col < 2; col++) {
-        ctx.fillStyle = ((Math.floor(fy / sq) + col) % 2 === 0) ? '#1D2D44' : '#FFFFFF';
-        ctx.fillRect(world.finishPos + col * sq, fy, sq, Math.min(sq, world.trackMax - 4 - fy));
+    if (isRectVisible(world.finishPos + 22, world.trackMin + trackH * 0.5, 50, trackH)) {
+      const sq = 22;
+      for (let fy = world.trackMin + 4; fy < world.trackMax - 4; fy += sq) {
+        for (let col = 0; col < 2; col++) {
+          ctx.fillStyle = ((Math.floor(fy / sq) + col) % 2 === 0) ? '#1D2D44' : '#FFFFFF';
+          ctx.fillRect(world.finishPos + col * sq, fy, sq, Math.min(sq, world.trackMax - 4 - fy));
+        }
       }
     }
   } else if (activeMode === 2) {
     ctx.fillStyle = '#0F2537';
     roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
     ctx.fill();
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
 
@@ -2953,16 +3014,18 @@ function drawArena() {
     ctx.strokeStyle = '#FFCA3A';
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(1100, world.trackMin + 8);
-    ctx.lineTo(1100, world.trackMax - 8);
-    ctx.stroke();
+    if (isRectVisible(1100, 380, 120, trackH)) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(1100, world.trackMin + 8);
+      ctx.lineTo(1100, world.trackMax - 8);
+      ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(1100, 380, 92, 0, Math.PI * 2);
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(1100, 380, 92, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (serverState && serverState.basket) {
       drawFancyBasket(serverState.basket);
@@ -2971,7 +3034,7 @@ function drawArena() {
     ctx.fillStyle = '#1A0933';
     roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
     ctx.fill();
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
 
@@ -3008,7 +3071,7 @@ function drawArena() {
       ctx.arc(s4.cx, s4.cy, Math.max(20, rad + pulse), 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.lineWidth = isOutermostActive ? 5 : 3.5;
+      ctx.lineWidth = isOutermostActive ? 4.5 : 3.5;
       ctx.strokeStyle = isOutermostActive ? '#FFFFFF' : '#1D2D44';
       ctx.stroke();
       ctx.restore();
@@ -3034,6 +3097,7 @@ function drawObstaclesAndBalls(dt) {
   applyWorldTransform();
 
   for (const sw of serverState.sweepers || []) {
+    if (!isRectVisible(sw.x, sw.y, (sw.length || 90) + 30, (sw.length || 90) + 30)) continue;
     const pos = toViewPos(sw.x, sw.y);
     ctx.save();
     ctx.translate(pos.vx, pos.vy);
@@ -3048,6 +3112,7 @@ function drawObstaclesAndBalls(dt) {
   }
 
   for (const sq of serverState.squeezeWalls || []) {
+    if (!isRectVisible(sq.cx, sq.cy, (sq.width || 40) + 40, 320)) continue;
     const halfGap = (sq.currentGap || 120) * 0.5;
     const topH = Math.max(20, (sq.cy - world.trackMin) - halfGap);
     const botTop = sq.cy + halfGap;
@@ -3068,7 +3133,13 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  for (const bld of serverState.fallingBoulders || []) {
+  // Kurangi kepadatan visual batu jatuh yang terlalu menumpuk di layar
+  const boulders = serverState.fallingBoulders || [];
+  for (let i = 0; i < boulders.length; i++) {
+    if (i % 2 === 1 && boulders.length > 8) continue;
+    const bld = boulders[i];
+    if (!isRectVisible(bld.x, bld.y, (bld.r || 18) + 20, (bld.r || 18) + 20)) continue;
+
     ctx.save();
     ctx.translate(bld.x, bld.y);
     ctx.rotate(bld.angle || 0);
@@ -3076,28 +3147,26 @@ function drawObstaclesAndBalls(dt) {
     ctx.beginPath();
     ctx.arc(0, 0, bld.r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 3;
     ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
-
-    ctx.strokeStyle = '#ADB5BD';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-bld.r * 0.55, -bld.r * 0.25);
-    ctx.lineTo(bld.r * 0.45, bld.r * 0.35);
     ctx.stroke();
     ctx.restore();
   }
 
+  // Kurangi kepadatan visual tiang pada turntable agar tidak memblokir jalur terlalu rapat
   const tt = serverState.turntable;
   if (tt && Array.isArray(tt.pillars)) {
-    for (const pil of tt.pillars) {
+    for (let i = 0; i < tt.pillars.length; i++) {
+      if (i % 2 === 1 && tt.pillars.length > 4) continue;
+      const pil = tt.pillars[i];
+      if (!isRectVisible(pil.x, pil.y, (pil.r || 20) + 24, (pil.r || 20) + 24)) continue;
+
       ctx.save();
       ctx.fillStyle = '#7209B7';
       ctx.beginPath();
       ctx.arc(pil.x, pil.y, pil.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 3;
       ctx.strokeStyle = '#1D2D44';
       ctx.stroke();
 
@@ -3121,6 +3190,8 @@ function drawObstaclesAndBalls(dt) {
     const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
     b.spin += dt * (2.5 + ballSpeed * 0.035);
 
+    if (!isRectVisible(b.rx, b.ry, (b.r || 16) + 24, (b.r || 16) + 24)) continue;
+
     const pos = toViewPos(b.rx, b.ry);
     const popScale = 1 + Math.sin(b.spawnPop * Math.PI) * 0.45;
     const bounceOffset = b.holderId ? 10 : Math.abs(Math.sin(animClock * 7 + b.x * 0.02)) * 4;
@@ -3129,14 +3200,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.beginPath();
     ctx.ellipse(pos.vx, pos.vy + b.r * 0.75, b.r * 0.85, b.r * 0.45, 0, 0, Math.PI * 2);
     ctx.fill();
-
-    if (b.spawnPop > 0.05) {
-      ctx.strokeStyle = `rgba(255, 202, 58, ${b.spawnPop})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(pos.vx, pos.vy, b.r * (1.8 - b.spawnPop * 0.6), 0, Math.PI * 2);
-      ctx.stroke();
-    }
 
     ctx.save();
     ctx.translate(pos.vx, pos.vy - bounceOffset);
@@ -3158,11 +3221,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.lineTo(b.r * 0.65, 0);
     ctx.stroke();
 
-    ctx.fillStyle = '#FFE66D';
-    ctx.beginPath();
-    ctx.arc(-b.r * 0.35, -b.r * 0.35, Math.max(2.5, b.r * 0.22), 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.restore();
   }
 
@@ -3181,6 +3239,11 @@ function drawCharacter(ent, dt) {
 
   if (ent.punchProgress > 0) {
     ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
+  }
+
+  const isMe = isPlayerMe(ent);
+  if (!isMe && !isRectVisible(ent.rx, ent.ry, 95, 110)) {
+    return;
   }
 
   const speed = Math.hypot(ent.vx || 0, ent.vy || 0);
@@ -3216,7 +3279,6 @@ function drawCharacter(ent, dt) {
   }
 
   const pos = toViewPos(ent.rx, ent.ry);
-  const isMe = isPlayerMe(ent);
   const bodyY = -ent.rz * 0.85;
 
   applyWorldTransform();
@@ -3230,21 +3292,10 @@ function drawCharacter(ent, dt) {
 
   if (isMe) {
     const pulse = 1 + Math.sin(animClock * 8) * 0.1;
-    ctx.fillStyle = 'rgba(255, 202, 58, 0.25)';
-    ctx.beginPath();
-    ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 20) * pulse, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.strokeStyle = '#FFCA3A';
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 20) * pulse, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#00F5D4';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, bodyY + 4, (ent.radius || 22) + 12, 0, Math.PI * 2);
+    ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 18) * pulse, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -3266,21 +3317,6 @@ function drawCharacter(ent, dt) {
     }
     ctx.drawImage(spriteFrame, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
-
-    if (isPunching) {
-      const impactAlpha = Math.sin(ent.punchProgress * Math.PI);
-      const hitX = lungeX + dirSign * (drawW * 0.48);
-      const hitY = bodyY - drawH * 0.36;
-      ctx.save();
-      ctx.translate(hitX, hitY);
-      ctx.globalAlpha = impactAlpha;
-      ctx.strokeStyle = '#FFCA3A';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 12 + (1 - ent.punchProgress) * 10, -0.7, 0.7);
-      ctx.stroke();
-      ctx.restore();
-    }
   } else {
     ctx.fillStyle = ent.color || '#4CC9F0';
     ctx.beginPath();
@@ -3322,20 +3358,16 @@ function drawCharacter(ent, dt) {
   const label = `${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
   if (isMe) {
-    const textW = ctx.measureText(label).width + 16;
-    ctx.fillStyle = 'rgba(29, 45, 68, 0.94)';
-    ctx.fillRect(-textW * 0.5, topHeadY - 13, textW, 19);
+    const textW = ctx.measureText(label).width + 14;
+    ctx.fillStyle = 'rgba(29, 45, 68, 0.92)';
+    ctx.fillRect(-textW * 0.5, topHeadY - 13, textW, 18);
   }
 
-  ctx.lineWidth = 3.5;
-  ctx.strokeStyle = '#1D2D44';
-  ctx.strokeText(label, 0, topHeadY);
   ctx.fillStyle = ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
   ctx.fillText(label, 0, topHeadY);
 
   if (ent.idleWarning) {
     ctx.fillStyle = '#FF595E';
-    ctx.strokeText('GERAK! AFK!', 0, topHeadY - 18);
     ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
   }
 
@@ -3374,10 +3406,7 @@ function drawPodiumSideWalkers(dt) {
 
     ctx.font = '800 12px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#1D2D44';
     const txt = `${item.name} (${item.score}p)`;
-    ctx.strokeText(txt, 0, -42);
     ctx.fillStyle = '#FFCA3A';
     ctx.fillText(txt, 0, -42);
     ctx.restore();
@@ -3392,7 +3421,6 @@ function updateAndDrawParticles(dt) {
   applyWorldTransform();
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    const pos = toViewPos(p.x, p.y);
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.vx *= 0.92;
@@ -3402,6 +3430,9 @@ function updateAndDrawParticles(dt) {
       particles.splice(i, 1);
       continue;
     }
+    if (!isRectVisible(p.x, p.y, 30, 30)) continue;
+
+    const pos = toViewPos(p.x, p.y);
     ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
     ctx.fillStyle = p.color;
     ctx.beginPath();
@@ -3419,7 +3450,8 @@ function loop(now) {
   animClock += dt;
 
   const bounds = getViewBounds();
-  const baseZoom = getBaseZoom();
+  const activeZoomBase = getBaseZoom();
+  const spectatorZoomBase = getSpectatorZoom();
   const me = (isObserverMode || isAdminMode)
     ? null
     : (Object.values(renderEntities).find(e => isPlayerMe(e)) ||
@@ -3427,6 +3459,17 @@ function loop(now) {
 
   updatePlayerMarkerBadge(me);
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
+
+  const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || (me && (me.eliminated || isRound1Finished(me))));
+  const specTargets = getSpectatableEntities();
+  const isSpectatingOpponents = Boolean(
+    !isStageLoadingActive() &&
+    !holdingEliminatedBanner &&
+    isDeadOrFinishedR1 &&
+    specTargets.length > 0 &&
+    serverState &&
+    serverState.phase !== 'PODIUM'
+  );
 
   if ((isAdminMode || isObserverMode) && fullMapView) {
     if (spectatorBar) spectatorBar.classList.add('hidden');
@@ -3439,24 +3482,15 @@ function loop(now) {
     camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8);
     camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8);
   } else {
-    camera.zoom += (baseZoom - camera.zoom) * Math.min(1, dt * 10);
-    const activeZoom = camera.zoom || baseZoom;
+    const desiredZoom = isSpectatingOpponents ? spectatorZoomBase : activeZoomBase;
+    camera.zoom += (desiredZoom - camera.zoom) * Math.min(1, dt * 8);
+    const activeZoom = camera.zoom || desiredZoom;
     const viewW = canvas.width / activeZoom;
     const viewH = canvas.height / activeZoom;
     const maxCamX = Math.max(0, bounds.w - viewW);
     const maxCamY = Math.max(0, bounds.h - viewH);
 
-    const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || (me && (me.eliminated || isRound1Finished(me))));
-    const specTargets = getSpectatableEntities();
-
-    if (
-      !isStageLoadingActive() &&
-      !holdingEliminatedBanner &&
-      isDeadOrFinishedR1 &&
-      specTargets.length > 0 &&
-      serverState &&
-      serverState.phase !== 'PODIUM'
-    ) {
+    if (isSpectatingOpponents) {
       if (spectatorBar) spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
@@ -3467,10 +3501,10 @@ function loop(now) {
       }
 
       const fPos = toViewPos(focusEnt.rx ?? focusEnt.x, focusEnt.ry ?? focusEnt.y);
-      const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.45)) : -(viewW - bounds.w) * 0.5;
-      const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, fPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
-      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 10);
-      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 10);
+      const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.5)) : -(viewW - bounds.w) * 0.5;
+      const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, fPos.vy - viewH * 0.5)) : -(viewH - bounds.h) * 0.5;
+      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
+      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
     } else {
       if (spectatorBar) spectatorBar.classList.add('hidden');
       const followEnt = (me && !me.eliminated && !isRound1Finished(me))
