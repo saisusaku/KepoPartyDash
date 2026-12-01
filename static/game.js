@@ -60,11 +60,12 @@ const mobileControls = document.getElementById('mobile-controls');
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
 
 // ============================================================================
-// SIDE TAB MENU (ONLINE VS BOT) & VALIDASI NAMA UNIK ONLINE
+// SIDE TAB MENU (ONLINE VS BOT), ADMIN OTOMATIS & VALIDASI NAMA UNIK ONLINE
 // ============================================================================
 let activeMenuTab = 'online'; // 'online' | 'bot'
 let latestRoomsList = [];
 let latestOnlineRoster = [];
+let savedPlayerNameDraft = '';
 
 const menuNoticeEl = document.createElement('div');
 menuNoticeEl.id = 'menu-notice-banner';
@@ -82,6 +83,11 @@ menuNoticeEl.style.cssText = `
 function showMenuNotice(msg) {
   menuNoticeEl.textContent = msg;
   menuNoticeEl.style.display = msg ? 'block' : 'none';
+}
+
+function isAdminSelectionActive() {
+  const rawName = (playerNameInput && playerNameInput.value ? playerNameInput.value : '').trim().toLowerCase();
+  return Boolean((adminToggle && adminToggle.checked) || rawName.startsWith('admin'));
 }
 
 function getTakenOnlineNames(targetRoomCode = '') {
@@ -113,6 +119,23 @@ function getTakenOnlineNames(targetRoomCode = '') {
   return names;
 }
 
+function resolveUniqueAdminName(targetRoomCode = '') {
+  const base = 'Admin';
+  const taken = getTakenOnlineNames(targetRoomCode);
+  if (!taken.has(base.toLowerCase())) {
+    return base;
+  }
+  let counter = 2;
+  while (counter < 999) {
+    const candidate = `Admin_${counter}`;
+    if (!taken.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    counter++;
+  }
+  return `Admin_${Math.floor(Math.random() * 900 + 100)}`;
+}
+
 function resolveUniqueOnlineName(rawName, targetRoomCode = '') {
   const base = (rawName || 'Player').trim().slice(0, 18) || 'Player';
   const taken = getTakenOnlineNames(targetRoomCode);
@@ -131,6 +154,46 @@ function resolveUniqueOnlineName(rawName, targetRoomCode = '') {
   }
 
   return { name: `${base}_${Math.floor(Math.random() * 900 + 100)}`.slice(0, 18), adjusted: true };
+}
+
+function syncAdminInputState() {
+  if (!playerNameInput) return;
+  const adminActive = isAdminSelectionActive();
+  if (adminActive) {
+    if (playerNameInput.value && !playerNameInput.value.toLowerCase().startsWith('admin')) {
+      savedPlayerNameDraft = playerNameInput.value;
+    }
+    playerNameInput.required = false;
+    playerNameInput.disabled = true;
+    playerNameInput.value = 'Admin';
+    playerNameInput.placeholder = 'Otomatis: Admin (Pengawas · Bukan Player)';
+  } else {
+    playerNameInput.required = true;
+    playerNameInput.disabled = false;
+    if (playerNameInput.value === 'Admin') {
+      playerNameInput.value = savedPlayerNameDraft;
+    }
+    playerNameInput.placeholder = "Nama pemain (ketik 'admin...' untuk Admin)";
+  }
+}
+
+if (adminToggle) {
+  adminToggle.addEventListener('change', () => {
+    syncAdminInputState();
+    showMenuNotice('');
+  });
+}
+
+if (playerNameInput) {
+  playerNameInput.addEventListener('input', () => {
+    if (!playerNameInput.disabled) {
+      savedPlayerNameDraft = playerNameInput.value;
+      if (playerNameInput.value.trim().toLowerCase().startsWith('admin')) {
+        if (adminToggle) adminToggle.checked = true;
+        syncAdminInputState();
+      }
+    }
+  });
 }
 
 function initSideTabsInMenu() {
@@ -201,7 +264,6 @@ function initSideTabsInMenu() {
     border: 2px solid rgba(0, 245, 212, 0.35);
   `;
 
-  // Pindahkan elemen khusus online ke onlineSection
   [roomCodeInput, roomTitleInput, createBtn, refreshRoomsBtn, roomsContainer].forEach((el) => {
     if (!el) return;
     const targetBlock = el.closest('.form-group, .row, .room-controls, .rooms-box') || el;
@@ -210,11 +272,10 @@ function initSideTabsInMenu() {
     }
   });
 
-  // Pindahkan tombol playBotBtn ke botSection
   botSection.innerHTML = `
     <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT</div>
     <div style="font:700 12px/1.4 'Segoe UI',sans-serif;color:#CBD5E1;margin-bottom:12px;">
-      Main langsung melawan bot tanpa antrean lobby online. Nama tidak dibatasi keunikan antar room online.
+      Main langsung melawan bot tanpa antrean lobby online. Jika mode Admin aktif, nama otomatis Admin dan bukan player.
     </div>
   `;
   if (playBotBtn) {
@@ -247,6 +308,7 @@ function initSideTabsInMenu() {
     if (submitBtn) {
       submitBtn.style.display = isOnline ? '' : 'none';
     }
+    syncAdminInputState();
     showMenuNotice('');
   }
 
@@ -255,6 +317,7 @@ function initSideTabsInMenu() {
   applyMenuTab('online');
 }
 initSideTabsInMenu();
+syncAdminInputState();
 
 // ============================================================================
 // SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + AUTO PAUSE SAAT PINDAH TAB
@@ -706,7 +769,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     stageLoadingOverlay.style.display = 'none';
   }
 
-  const isAdminObserver = Boolean(isObserverMode || (meEnt && meEnt.isObserver));
+  const isAdminObserver = Boolean(isObserverMode || isAdminMode || (meEnt && (meEnt.isObserver || meEnt.isAdmin)));
   const isNowEliminated = Boolean(
     !isAdminObserver &&
     !stageLoadingState.active &&
@@ -1027,6 +1090,7 @@ function returnToMainMenu() {
   mobileControls.classList.add('hidden');
   playerMarkerBadge.style.display = 'none';
   joinScreen.classList.remove('hidden');
+  syncAdminInputState();
   setBgmTrack('menu');
   sendWs({ type: 'list_rooms' });
 }
@@ -1059,9 +1123,9 @@ function updatePlayerMarkerBadge(meEnt) {
     playerMarkerBadge.style.display = 'none';
     return;
   }
-  if (isObserverMode) {
+  if (isObserverMode || isAdminMode) {
     playerMarkerBadge.style.display = 'flex';
-    txtEl.textContent = `ADMIN SPECTATOR: ${myNameFallback} (BUKAN PLAYER · M = FULL MAP)`;
+    txtEl.textContent = `ADMIN: ${myNameFallback} (PENGAWAS · BUKAN PLAYER · M = FULL MAP)`;
     return;
   }
   if (meEnt) {
@@ -1148,18 +1212,18 @@ function getBaseZoom() {
 }
 
 function isPlayerMe(ent) {
-  if (!ent || isObserverMode) return false;
+  if (!ent || isObserverMode || isAdminMode || ent.isObserver || ent.isAdmin) return false;
   if (myId && ent.id === myId) return true;
-  const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver);
+  const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver && !e.isAdmin);
   return !ent.isBot && humans.length === 1;
 }
 
 function getSpectatableEntities() {
   const active = Object.values(renderEntities).filter(
-    e => !e.isObserver && (isObserverMode ? true : (!e.eliminated && !isRound1Finished(e) && !isPlayerMe(e)))
+    e => !e.isObserver && !e.isAdmin && ((isObserverMode || isAdminMode) ? true : (!e.eliminated && !isRound1Finished(e) && !isPlayerMe(e)))
   );
   if (active.length > 0) return active;
-  return Object.values(renderEntities).filter(e => !e.isObserver);
+  return Object.values(renderEntities).filter(e => !e.isObserver && !e.isAdmin);
 }
 
 function cycleSpectator(delta) {
@@ -1486,34 +1550,39 @@ function renderLobby(state) {
   lobbyRoomName.textContent = state.roomName;
 
   const roster = state.onlinePlayers || [];
+  const activePlayerCount = typeof state.activePlayerCount === 'number'
+    ? state.activePlayerCount
+    : roster.filter(p => !p.isObserver && !p.isAdmin).length;
   const minReq = state.minPlayers || MIN_ONLINE_PLAYERS_CLIENT;
-  const enoughPlayers = roster.length >= minReq;
+  const enoughPlayers = activePlayerCount >= minReq;
 
-  lobbyPlayerCount.textContent = `${roster.length}/${minReq} min`;
-  lobbyPlayerList.innerHTML = roster
-    .map(p => `
-      <li class="lobby-player-row">
-        <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
-        <span class="host-badge">${p.isHost ? 'PEMILIK / ADMIN' : (p.isAdmin ? 'ADMIN' : 'SIAP')}</span>
-      </li>
-    `)
-    .join('');
+  lobbyPlayerCount.textContent = `${activePlayerCount}/${minReq} min`;
+  lobbyPlayerList.innerHTML = roster.length > 0
+    ? roster
+      .map(p => `
+        <li class="lobby-player-row">
+          <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
+          <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'SIAP')}</span>
+        </li>
+      `)
+      .join('')
+    : `<li class="lobby-player-row"><span>Belum ada player masuk ke lobby</span><span class="host-badge">MENUNGGU</span></li>`;
 
-  const canStart = (myId === state.hostId) || isAdminMode || roster.some(p => p.id === myId && p.isAdmin);
+  const canStart = (myId === state.hostId) || isAdminMode || isObserverMode;
   if (canStart) {
     startGameBtn.classList.remove('hidden');
     lobbyModeSelect.disabled = false;
     if (enoughPlayers) {
       startGameBtn.disabled = false;
-      lobbyStatusText.textContent = `Pemain sudah ${roster.length}/${minReq}. Tekan START untuk memulai!`;
+      lobbyStatusText.textContent = `Player sudah ${activePlayerCount}/${minReq}. Tekan START untuk memulai!`;
     } else {
       startGameBtn.disabled = true;
-      lobbyStatusText.textContent = `Menunggu minimal ${minReq} pemain di lobby (sekarang ${roster.length}/${minReq})...`;
+      lobbyStatusText.textContent = `Menunggu minimal ${minReq} player di lobby (sekarang ${activePlayerCount}/${minReq})...`;
     }
   } else {
     startGameBtn.classList.add('hidden');
     lobbyModeSelect.disabled = true;
-    lobbyStatusText.textContent = `Menunggu minimal ${minReq} pemain (${roster.length}/${minReq}) & pemilik lobby menekan START...`;
+    lobbyStatusText.textContent = `Menunggu minimal ${minReq} player (${activePlayerCount}/${minReq}) & Admin menekan START...`;
   }
 }
 
@@ -1575,7 +1644,7 @@ function renderPodium(state) {
 
 let audioCtx = null;
 function playTone(type) {
-  if (isStageLoadingActive() || isAppInBackground() || isObserverMode) return;
+  if (isStageLoadingActive() || isAppInBackground() || isObserverMode || isAdminMode) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const osc = audioCtx.createOscillator();
@@ -1651,7 +1720,7 @@ function sendWs(obj) {
 }
 
 function sendInput() {
-  if (!myId || isObserverMode) return;
+  if (!myId || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearAllInputs();
@@ -1662,13 +1731,54 @@ function sendInput() {
 }
 
 function applyDirectionalKey(dir, pressed) {
-  if (isObserverMode) return;
+  if (isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive()) {
     clearDirectionalInputs();
     return;
   }
   input[dir] = pressed;
+}
+
+function buildJoinPayload(actionType, extra = {}) {
+  const adminFlag = isAdminSelectionActive();
+  const codeVal = extra.roomCode !== undefined
+    ? String(extra.roomCode).trim().toUpperCase()
+    : ((roomCodeInput && roomCodeInput.value.trim()) || (actionType === 'join' ? 'MAIN' : '')).toUpperCase();
+
+  if (adminFlag) {
+    const adminName = resolveUniqueAdminName(codeVal);
+    myNameFallback = adminName;
+    showMenuNotice('');
+    return {
+      type: actionType,
+      name: adminName,
+      isAdmin: true,
+      isObserver: true,
+      ...extra,
+      roomCode: codeVal
+    };
+  }
+
+  const rawName = (playerNameInput && playerNameInput.value.trim()) || 'Player';
+  const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
+  if (playerNameInput) playerNameInput.value = nameVal;
+  myNameFallback = nameVal;
+
+  if (adjusted) {
+    showMenuNotice(`Nama "${rawName}" sudah dipakai, otomatis diganti menjadi "${nameVal}".`);
+  } else {
+    showMenuNotice('');
+  }
+
+  return {
+    type: actionType,
+    name: nameVal,
+    isAdmin: false,
+    isObserver: false,
+    ...extra,
+    roomCode: codeVal
+  };
 }
 
 function renderRoomList(roomsArr) {
@@ -1681,7 +1791,7 @@ function renderRoomList(roomsArr) {
     .map(
       (r) => `
       <div class="room-item">
-        <span><b>${r.roomCode}</b> · ${r.phase} (${r.onlinePlayers}/${r.minPlayers || MIN_ONLINE_PLAYERS_CLIENT} pemain)</span>
+        <span><b>${r.roomCode}</b> · ${r.phase} (${r.onlinePlayers}/${r.minPlayers || MIN_ONLINE_PLAYERS_CLIENT} player)</span>
         <button type="button" class="room-join-mini" data-code="${r.roomCode}">Join Lobby</button>
       </div>`
     )
@@ -1690,18 +1800,8 @@ function renderRoomList(roomsArr) {
   roomsContainer.querySelectorAll('.room-join-mini').forEach((btn) => {
     btn.addEventListener('click', () => {
       const code = btn.getAttribute('data-code');
-      roomCodeInput.value = code;
-      const rawName = playerNameInput.value.trim() || 'Player';
-      const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, code);
-      if (adjusted) {
-        playerNameInput.value = nameVal;
-        showMenuNotice(`Nama "${rawName}" sudah dipakai di room ${code}, otomatis diganti menjadi "${nameVal}".`);
-      } else {
-        showMenuNotice('');
-      }
-      myNameFallback = nameVal;
-      const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
-      pendingJoinPayload = { type: 'join', name: nameVal, roomCode: code, isAdmin: adminFlag };
+      if (roomCodeInput) roomCodeInput.value = code;
+      pendingJoinPayload = buildJoinPayload('join', { roomCode: code });
       sendWs(pendingJoinPayload);
     });
   });
@@ -1717,8 +1817,8 @@ function renderOnlinePlayers(roster) {
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
     .map((p) => {
-      const badgeClass = p.isObserver ? 'tag-admin' : (p.isAdmin ? 'tag-admin' : (p.status === 'AFK!' ? 'tag-afk' : 'tag-online'));
-      const badgeText = p.isObserver ? 'ADMIN SPEC' : (p.isHost ? `HOST·${p.score}p` : (p.isAdmin ? `ADMIN·${p.score}p` : `${p.score}p`));
+      const badgeClass = p.status === 'AFK!' ? 'tag-afk' : 'tag-online';
+      const badgeText = p.isHost ? `HOST·${p.score}p` : `${p.score}p`;
       const meTag = p.id === myId ? '*' : '';
       return `
         <li class="online-item">
@@ -1747,22 +1847,24 @@ function connectSocket() {
     } else if (msg.type === 'left_to_menu') {
       renderRoomList(msg.rooms);
     } else if (msg.type === 'name_taken' || msg.type === 'error') {
-      if (msg.assignedName) {
+      if (msg.assignedName && playerNameInput && !isAdminSelectionActive()) {
         playerNameInput.value = msg.assignedName;
         myNameFallback = msg.assignedName;
       }
       showMenuNotice(msg.message || 'Nama sudah digunakan di mode online. Silakan gunakan nama lain.');
     } else if (msg.type === 'joined') {
       myId = msg.id;
+      isAdminMode = Boolean(msg.isAdmin);
+      isObserverMode = Boolean(msg.isObserver || msg.isAdmin);
+      isHostMode = Boolean(msg.isHost);
       if (msg.name) {
         myNameFallback = msg.name;
-        playerNameInput.value = msg.name;
+        if (!isAdminMode && playerNameInput) {
+          playerNameInput.value = msg.name;
+        }
       }
       showMenuNotice('');
       world = msg.world || world;
-      isAdminMode = Boolean(msg.isAdmin);
-      isObserverMode = Boolean(msg.isObserver);
-      isHostMode = Boolean(msg.isHost);
       fullMapView = false;
       stageLoadingState.shownSessions.clear();
       eliminatedBannerState.active = false;
@@ -1773,7 +1875,7 @@ function connectSocket() {
       hud.classList.remove('hidden');
       syncOnlinePanelVisibility();
 
-      if (isObserverMode) {
+      if (isObserverMode || isAdminMode) {
         dashBarWrap.classList.add('hidden');
         mobileControls.classList.add('hidden');
       } else {
@@ -1781,7 +1883,7 @@ function connectSocket() {
         mobileControls.classList.remove('hidden');
       }
 
-      if (isAdminMode) {
+      if (isAdminMode || isObserverMode) {
         fullmapBtn.classList.remove('hidden');
       } else {
         fullmapBtn.classList.add('hidden');
@@ -1807,7 +1909,7 @@ fullmapBtn.addEventListener('click', () => {
 });
 
 function triggerHitOrThrownShake(strength = 8) {
-  if (isStageLoadingActive() || isObserverMode) return;
+  if (isStageLoadingActive() || isObserverMode || isAdminMode) return;
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
 
@@ -1864,8 +1966,12 @@ function handleState(state) {
   syncBgmWithGameState();
 
   const minReq = state.minPlayers || MIN_ONLINE_PLAYERS_CLIENT;
+  const activePlayerCount = typeof state.activePlayerCount === 'number'
+    ? state.activePlayerCount
+    : (state.onlinePlayers || []).filter(p => !p.isObserver && !p.isAdmin).length;
+
   hudMode.textContent = state.phase === 'LOBBY'
-    ? `LOBBY (${(state.onlinePlayers || []).length}/${minReq})`
+    ? `LOBBY (${activePlayerCount}/${minReq})`
     : state.modeName;
   hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
 
@@ -1877,7 +1983,7 @@ function handleState(state) {
   syncBallsState(state.balls);
 
   if (state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
-    const meEntity = isObserverMode ? null : state.entities.find(e => isPlayerMe(e));
+    const meEntity = (isObserverMode || isAdminMode) ? null : state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
       spawnParticles(item);
       if (meEntity && !isRound1Finished(meEntity) && (item.type === 'hit' || item.type === 'thrown')) {
@@ -1898,8 +2004,8 @@ function handleState(state) {
 
   const activeIds = new Set();
   for (const ent of state.entities) {
-    if (ent.isObserver) continue;
-    if (!isObserverMode) {
+    if (ent.isObserver || ent.isAdmin) continue;
+    if (!isObserverMode && !isAdminMode) {
       if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
         continue;
       }
@@ -1985,7 +2091,7 @@ function handleState(state) {
 }
 
 function triggerPunchVisual() {
-  if (isStageLoadingActive() || isObserverMode) return;
+  if (isStageLoadingActive() || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (meEnt && !meEnt.eliminated && !isRound1Finished(meEnt)) {
     const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
@@ -1999,7 +2105,7 @@ function triggerPunchVisual() {
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === playerNameInput || document.activeElement === roomCodeInput || document.activeElement === roomTitleInput) return;
 
-  if (e.code === 'KeyM' && isAdminMode) {
+  if (e.code === 'KeyM' && (isAdminMode || isObserverMode)) {
     fullMapView = !fullMapView;
     return;
   }
@@ -2010,12 +2116,12 @@ window.addEventListener('keydown', (e) => {
   }
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isObserverMode || (meEnt && (meEnt.eliminated || isRound1Finished(meEnt)))) {
+  if (isObserverMode || isAdminMode || (meEnt && (meEnt.eliminated || isRound1Finished(meEnt)))) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
   }
 
-  if (isObserverMode || isRound1Finished(meEnt)) {
+  if (isObserverMode || isAdminMode || isRound1Finished(meEnt)) {
     clearAllInputs();
     return;
   }
@@ -2040,7 +2146,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (isObserverMode) return;
+  if (isObserverMode || isAdminMode) return;
   let changed = false;
   if (e.code === 'KeyW' || e.code === 'ArrowUp') { applyDirectionalKey('up', false); changed = true; }
   if (e.code === 'KeyS' || e.code === 'ArrowDown') { applyDirectionalKey('down', false); changed = true; }
@@ -2055,7 +2161,7 @@ window.addEventListener('keyup', (e) => {
 document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   input.punch = true;
   sendInput();
   triggerPunchVisual();
@@ -2067,7 +2173,7 @@ document.getElementById('btn-punch').addEventListener('touchend', () => {
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   input.jump = true; sendInput();
 });
 document.getElementById('btn-jump').addEventListener('touchend', () => {
@@ -2077,7 +2183,7 @@ document.getElementById('btn-jump').addEventListener('touchend', () => {
 document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
   e.preventDefault();
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) return;
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   input.dash = true; sendInput();
 });
 document.getElementById('btn-dash').addEventListener('touchend', () => {
@@ -2099,7 +2205,7 @@ const analogState = {
 
 function updateAnalogDirection(dx, dy) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) {
     clearAllInputs();
     sendInput();
     return;
@@ -2125,7 +2231,7 @@ function updateAnalogDirection(dx, dy) {
 }
 
 canvas.addEventListener('touchstart', (e) => {
-  if (!myId || analogState.active || isStageLoadingActive() || isObserverMode) return;
+  if (!myId || analogState.active || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -2180,7 +2286,7 @@ canvas.addEventListener('touchend', releaseAnalog);
 canvas.addEventListener('touchcancel', releaseAnalog);
 
 function drawTouchAnalog() {
-  if (!myId || isStageLoadingActive() || isObserverMode) return;
+  if (!myId || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt)) return;
 
@@ -2216,53 +2322,37 @@ function drawTouchAnalog() {
 }
 
 playBotBtn.addEventListener('click', () => {
-  showMenuNotice('');
-  const nameVal = (playerNameInput.value.trim() || 'Player').slice(0, 18);
-  playerNameInput.value = nameVal;
+  const adminFlag = isAdminSelectionActive();
+  const nameVal = adminFlag
+    ? 'Admin'
+    : ((playerNameInput && playerNameInput.value.trim()) || 'Player').slice(0, 18);
+  if (!adminFlag && playerNameInput) playerNameInput.value = nameVal;
   myNameFallback = nameVal;
-  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
-  pendingJoinPayload = { type: 'play_bots', name: nameVal, isAdmin: adminFlag };
+  showMenuNotice('');
+  pendingJoinPayload = {
+    type: 'play_bots',
+    name: nameVal,
+    isAdmin: adminFlag,
+    isObserver: adminFlag
+  };
   sendWs(pendingJoinPayload);
 });
 
 joinForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const codeVal = (roomCodeInput.value.trim() || 'MAIN').toUpperCase();
-  roomCodeInput.value = codeVal;
-  const rawName = playerNameInput.value.trim() || 'Player';
-  const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
-  if (adjusted) {
-    playerNameInput.value = nameVal;
-    showMenuNotice(`Nama "${rawName}" sudah dipakai di room ${codeVal}, otomatis diganti menjadi "${nameVal}".`);
-  } else {
-    showMenuNotice('');
-  }
-  myNameFallback = nameVal;
-  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
-  pendingJoinPayload = { type: 'join', name: nameVal, roomCode: codeVal, isAdmin: adminFlag };
+  const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || 'MAIN').toUpperCase();
+  if (roomCodeInput) roomCodeInput.value = codeVal;
+  pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal });
   sendWs(pendingJoinPayload);
 });
 
 createBtn.addEventListener('click', () => {
-  const codeVal = roomCodeInput.value.trim().toUpperCase();
-  const rawName = playerNameInput.value.trim() || 'Player';
-  const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
-  if (adjusted) {
-    playerNameInput.value = nameVal;
-    showMenuNotice(`Nama "${rawName}" sudah digunakan di mode online, otomatis diganti menjadi "${nameVal}".`);
-  } else {
-    showMenuNotice('');
-  }
-  myNameFallback = nameVal;
-  const titleVal = roomTitleInput.value.trim();
-  const adminFlag = adminToggle.checked || nameVal.toLowerCase().startsWith('admin');
-  pendingJoinPayload = {
-    type: 'create_and_join',
-    name: nameVal,
+  const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
+  const titleVal = (roomTitleInput && roomTitleInput.value.trim()) || '';
+  pendingJoinPayload = buildJoinPayload('create_and_join', {
     roomCode: codeVal,
-    roomName: titleVal,
-    isAdmin: adminFlag
-  };
+    roomName: titleVal
+  });
   sendWs(pendingJoinPayload);
 });
 
@@ -2491,8 +2581,8 @@ function drawObstaclesAndBalls(dt) {
 }
 
 function drawCharacter(ent, dt) {
-  if (ent.isObserver) return;
-  if (!isObserverMode && (ent.eliminated || isRound1Finished(ent))) return;
+  if (ent.isObserver || ent.isAdmin) return;
+  if (!isObserverMode && !isAdminMode && (ent.eliminated || isRound1Finished(ent))) return;
 
   ent.rx = typeof ent.rx === 'number' ? ent.rx + (ent.x - ent.rx) * Math.min(1, dt * 16) : ent.x;
   ent.ry = typeof ent.ry === 'number' ? ent.ry + (ent.y - ent.ry) * Math.min(1, dt * 16) : ent.y;
@@ -2638,10 +2728,9 @@ function drawCharacter(ent, dt) {
 
   ctx.font = isMe ? '900 13px Segoe UI, sans-serif' : '800 12px Segoe UI, sans-serif';
   ctx.textAlign = 'center';
-  const prefix = ent.isAdmin ? '[ADMIN] ' : '';
   const suffix = isMe ? ' (KAMU)' : '';
   const slipTag = ent.slipTimer ? ' [TERPLESET]' : '';
-  const label = `${prefix}${ent.name}${suffix}${slipTag} · ${ent.score}p`;
+  const label = `${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
   if (isMe) {
     const textW = ctx.measureText(label).width + 16;
@@ -2742,7 +2831,7 @@ function loop(now) {
 
   const bounds = getViewBounds();
   const baseZoom = getBaseZoom();
-  const me = isObserverMode
+  const me = (isObserverMode || isAdminMode)
     ? null
     : (Object.values(renderEntities).find(e => isPlayerMe(e)) ||
       (serverState && serverState.entities ? serverState.entities.find(e => isPlayerMe(e)) : null));
@@ -2750,7 +2839,7 @@ function loop(now) {
   updatePlayerMarkerBadge(me);
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
 
-  if (isAdminMode && fullMapView) {
+  if ((isAdminMode || isObserverMode) && fullMapView) {
     spectatorBar.classList.add('hidden');
     const targetZoom = Math.min(canvas.width / bounds.w, canvas.height / bounds.h);
     camera.zoom += (targetZoom - camera.zoom) * Math.min(1, dt * 8);
@@ -2768,7 +2857,7 @@ function loop(now) {
     const maxCamX = Math.max(0, bounds.w - viewW);
     const maxCamY = Math.max(0, bounds.h - viewH);
 
-    const isDeadOrFinishedR1 = Boolean(isObserverMode || (me && (me.eliminated || isRound1Finished(me))));
+    const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || (me && (me.eliminated || isRound1Finished(me))));
     const specTargets = getSpectatableEntities();
 
     if (
@@ -2782,7 +2871,7 @@ function loop(now) {
       spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
-      spectatorLabel.textContent = isObserverMode
+      spectatorLabel.textContent = (isObserverMode || isAdminMode)
         ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
         : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
 
@@ -2816,7 +2905,7 @@ function loop(now) {
   drawObstaclesAndBalls(dt);
 
   const sorted = Object.values(renderEntities)
-    .filter(e => !e.isObserver)
+    .filter(e => !e.isObserver && !e.isAdmin)
     .sort((a, b) => ((a.ry ?? a.y) + (a.rz ?? 0)) - ((b.ry ?? b.y) + (b.rz ?? 0)));
   for (const ent of sorted) {
     drawCharacter(ent, dt);
