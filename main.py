@@ -412,7 +412,7 @@ class GameRoom:
                 },
             ]
 
-            # 4. Tanjakan dengan batu jatuh (menyebar di lebar lintasan)
+            # 4. Tanjakan dengan batu jatuh (lebih menyebar)
             for _ in range(7):
                 self.spawn_slope_boulder()
 
@@ -789,8 +789,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                 if random.random() < 0.14:
                     bot["input"]["jump"] = True
         for bld in r.falling_boulders:
-            if abs(bld["x"] - bot["x"]) < 95.0 and abs(bld["y"] - bot["y"]) < 52.0:
-                ty = 210.0 if bot["y"] > 380.0 else 550.0
+            if abs(bld["x"] - bot["x"]) < 105.0 and abs(bld["y"] - bot["y"]) < 56.0:
+                ty = 195.0 if bot["y"] > 380.0 else 565.0
 
     elif r.mode_index == 2:
         carrying = any(b["holderId"] == bot["id"] for b in r.balls)
