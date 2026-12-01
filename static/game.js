@@ -63,8 +63,8 @@ if (dashBarWrap) {
   dashBarWrap.style.display = 'none';
 }
 if (punchBtnEl) {
-  punchBtnEl.classList.add('hidden');
-  punchBtnEl.style.display = 'none';
+  punchBtnEl.classList.remove('hidden');
+  punchBtnEl.style.display = '';
 }
 
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
@@ -721,7 +721,6 @@ function triggerStageLoadingIfNeeded(state) {
   const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
   if (stageLoadingState.shownSessions.has(sessionKey)) return;
 
-  // Jika sedang away dan fase server sudah PLAYING, tandai sesi ini selesai tanpa menampilkan ulang overlay stage 1
   if (isAppInBackground() && state.phase === 'PLAYING') {
     stageLoadingState.shownSessions.add(sessionKey);
     stageLoadingState.active = false;
@@ -1959,6 +1958,10 @@ function connectSocket() {
         dashBarWrap.classList.add('hidden');
         dashBarWrap.style.display = 'none';
       }
+      if (punchBtnEl) {
+        punchBtnEl.classList.remove('hidden');
+        punchBtnEl.style.display = '';
+      }
 
       if (isObserverMode || isAdminMode) {
         mobileControls.classList.add('hidden');
@@ -2239,10 +2242,27 @@ window.addEventListener('keyup', (e) => {
   if (changed) sendInput();
 });
 
+function handlePunchPress(e) {
+  if (e) e.preventDefault();
+  const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+  input.punch = true;
+  triggerPunchVisual();
+  sendInput();
+}
+
+function handlePunchRelease() {
+  input.punch = false;
+  sendInput();
+}
+
 if (punchBtnEl) {
-  punchBtnEl.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-  });
+  punchBtnEl.addEventListener('touchstart', handlePunchPress, { passive: false });
+  punchBtnEl.addEventListener('touchend', handlePunchRelease);
+  punchBtnEl.addEventListener('touchcancel', handlePunchRelease);
+  punchBtnEl.addEventListener('mousedown', handlePunchPress);
+  punchBtnEl.addEventListener('mouseup', handlePunchRelease);
+  punchBtnEl.addEventListener('mouseleave', handlePunchRelease);
 }
 
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
@@ -2250,7 +2270,7 @@ document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   input.jump = true; sendInput();
-});
+}, { passive: false });
 document.getElementById('btn-jump').addEventListener('touchend', () => {
   input.jump = false; sendInput();
 });
@@ -2260,7 +2280,7 @@ document.getElementById('btn-dash').addEventListener('touchstart', (e) => {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
   input.dash = true; sendInput();
-});
+}, { passive: false });
 document.getElementById('btn-dash').addEventListener('touchend', () => {
   input.dash = false; sendInput();
 });
