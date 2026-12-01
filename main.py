@@ -921,11 +921,16 @@ def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
     r.timer = 7.0
 
 
-async def broadcast_room(r: GameRoom, payload: dict) -> None:
+async def broadcast_room(r: GameRoom, base_payload: dict) -> None:
     if not r.clients:
         return
     dead = []
     for cid, ws in r.clients.items():
+        p = r.players.get(cid)
+        can_see_roster = bool(p and (p.get("isAdmin") or p.get("isObserver")))
+        payload = dict(base_payload)
+        payload["showOnlineRoster"] = can_see_roster
+        payload["onlinePlayers"] = base_payload["onlinePlayers"] if can_see_roster else []
         try:
             await ws.send_json(payload)
         except Exception:
@@ -1062,7 +1067,7 @@ async def room_loop(r: GameRoom) -> None:
                 ]
                 round_ended_early = False
                 if r.mode_index == 1:
-                    round_ended_early = len(active_entities) <= 1
+                    round_ended_early = len(active_entities) == 0
                 elif r.mode_index == 3:
                     round_ended_early = len(active_entities) <= 1
                 elif r.mode_index == 4:
@@ -1077,10 +1082,7 @@ async def room_loop(r: GameRoom) -> None:
                     if r.timer <= 0.0:
                         r.round_number += 1
                         r.mode_index = ((r.round_number - 1) % 4) + 1
-                        if r.is_bot_mode:
-                            r.reset_round(carry_scores=True)
-                        else:
-                            r.phase = "LOBBY"
+                        r.reset_round(carry_scores=True)
 
         human_list = list(r.players.values())
         serialized_entities = [
