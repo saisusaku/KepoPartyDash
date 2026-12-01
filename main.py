@@ -116,7 +116,15 @@ CARD_SEARCH_DURATION = 10.0
 
 
 def empty_input() -> dict:
-    return {"up": False, "down": False, "left": False, "right": False, "jump": False, "dash": False, "punch": False}
+    return {
+        "up": False,
+        "down": False,
+        "left": False,
+        "right": False,
+        "jump": False,
+        "dash": False,
+        "punch": False,
+    }
 
 
 def is_hidden_after_finish(r: "GameRoom", ent: dict) -> bool:
@@ -174,14 +182,23 @@ def clamp_to_card_area(ent: dict) -> None:
 
 
 def get_stage4_current_radius(r: "GameRoom") -> float:
-    rings_fallen = min(STAGE4_ARENA["totalRings"] - 1, max(0, int(r.stage4_elapsed // STAGE4_ARENA["collapseInterval"])))
+    rings_fallen = min(
+        STAGE4_ARENA["totalRings"] - 1,
+        max(0, int(r.stage4_elapsed // STAGE4_ARENA["collapseInterval"])),
+    )
     active_rings = STAGE4_ARENA["totalRings"] - rings_fallen
     ratio = active_rings / STAGE4_ARENA["totalRings"]
     return max(STAGE4_ARENA["minRadius"], STAGE4_ARENA["maxRadius"] * ratio)
 
 
 class GameRoom:
-    def __init__(self, room_code: str, room_name: str, is_bot_mode: bool = False, host_id: str | None = None) -> None:
+    def __init__(
+        self,
+        room_code: str,
+        room_name: str,
+        is_bot_mode: bool = False,
+        host_id: str | None = None,
+    ) -> None:
         self.room_code = room_code
         self.room_name = room_name
         self.is_bot_mode = is_bot_mode
@@ -190,6 +207,7 @@ class GameRoom:
         self.players: Dict[str, dict] = {}
         self.bots: List[dict] = []
         self.pending_fx: List[dict] = []
+        self.empty_since: float | None = None
 
         self.phase = "STAGE_LOADING" if is_bot_mode else "LOBBY"
         self.timer = STAGE_LOADING_DURATION if is_bot_mode else 0.0
@@ -226,9 +244,18 @@ class GameRoom:
         self.stage4_elapsed = 0.0
 
     def get_active_human_players(self) -> List[dict]:
-        return [p for p in self.players.values() if not p.get("isObserver") and not p.get("isAdmin")]
+        return [
+            p
+            for p in self.players.values()
+            if not p.get("isObserver") and not p.get("isAdmin")
+        ]
 
-    def make_unique_player_name(self, desired_name: str, exclude_id: str | None = None, is_admin: bool = False) -> tuple[str, bool]:
+    def make_unique_player_name(
+        self,
+        desired_name: str,
+        exclude_id: str | None = None,
+        is_admin: bool = False,
+    ) -> tuple[str, bool]:
         if is_admin:
             base = "Admin"
         else:
@@ -255,12 +282,14 @@ class GameRoom:
         return fallback[:14], True
 
     def emit_fx(self, fx_type: str, x: float, y: float, color: str) -> None:
-        self.pending_fx.append({
-            "type": fx_type,
-            "x": round(x, 1),
-            "y": round(y, 1),
-            "color": color,
-        })
+        self.pending_fx.append(
+            {
+                "type": fx_type,
+                "x": round(x, 1),
+                "y": round(y, 1),
+                "color": color,
+            }
+        )
 
     def mode_name(self) -> str:
         if self.mode_index == 3:
@@ -288,7 +317,7 @@ class GameRoom:
         gap_x, gap_y = 32.0, 22.0
         total_w = cols * pw + (cols - 1) * gap_x
         total_h = rows * ph + (rows - 1) * gap_y
-        start_x = (1100.0 - total_w * 0.5)
+        start_x = 1100.0 - total_w * 0.5
         start_y = 228.0
 
         self.card_bounds = {
@@ -301,24 +330,28 @@ class GameRoom:
         slots = []
         for r in range(rows):
             for c in range(cols):
-                slots.append((
-                    start_x + c * (pw + gap_x),
-                    start_y + r * (ph + gap_y),
-                ))
+                slots.append(
+                    (
+                        start_x + c * (pw + gap_x),
+                        start_y + r * (ph + gap_y),
+                    )
+                )
 
         self.panels = []
         for idx, ic in enumerate(pair_icons):
             px, py = slots[idx]
-            self.panels.append({
-                "id": f"card_{round_num}_{idx}",
-                "x": round(px, 1),
-                "y": round(py, 1),
-                "w": pw,
-                "h": ph,
-                "icon": ic,
-                "flipped": False,
-                "isMatch": (ic == self.target_icon),
-            })
+            self.panels.append(
+                {
+                    "id": f"card_{round_num}_{idx}",
+                    "x": round(px, 1),
+                    "y": round(py, 1),
+                    "w": pw,
+                    "h": ph,
+                    "icon": ic,
+                    "flipped": False,
+                    "isMatch": (ic == self.target_icon),
+                }
+            )
 
     def start_card_search_phase(self) -> None:
         self.card_phase = "SEARCH_5S"
@@ -334,7 +367,9 @@ class GameRoom:
             on_matching = False
             for pn in matching_panels:
                 pad = 12.0
-                if (pn["x"] - pad) <= ent["x"] <= (pn["x"] + pn["w"] + pad) and (pn["y"] - pad) <= ent["y"] <= (pn["y"] + pn["h"] + pad):
+                if (pn["x"] - pad) <= ent["x"] <= (pn["x"] + pn["w"] + pad) and (
+                    pn["y"] - pad
+                ) <= ent["y"] <= (pn["y"] + pn["h"] + pad):
                     on_matching = True
                     break
             if on_matching:
@@ -349,16 +384,18 @@ class GameRoom:
         lane_y = random.uniform(y_top, y_bot)
         spread_vy = random.uniform(-125.0, 125.0)
         speed_x = random.uniform(-255.0, -145.0)
-        self.falling_boulders.append({
-            "id": f"boulder_{random.randint(1000, 9999)}",
-            "x": STAGE1_SLOPE["xEnd"] - random.uniform(20.0, 120.0),
-            "y": lane_y,
-            "vx": speed_x,
-            "vy": spread_vy,
-            "r": random.uniform(16.0, 21.0),
-            "angle": random.uniform(0.0, math.tau),
-            "spinSpeed": random.uniform(-6.5, 6.5),
-        })
+        self.falling_boulders.append(
+            {
+                "id": f"boulder_{random.randint(1000, 9999)}",
+                "x": STAGE1_SLOPE["xEnd"] - random.uniform(20.0, 120.0),
+                "y": lane_y,
+                "vx": speed_x,
+                "vy": spread_vy,
+                "r": random.uniform(16.0, 21.0),
+                "angle": random.uniform(0.0, math.tau),
+                "spinSpeed": random.uniform(-6.5, 6.5),
+            }
+        )
 
     def setup_round_arena(self, total_participants: int) -> None:
         self.sweepers = []
@@ -411,11 +448,11 @@ class GameRoom:
                 },
             ]
 
-            # 4. Tanjakan dengan batu jatuh (dikurangi agar pemain tidak tertahan lama)
+            # 4. Tanjakan dengan batu jatuh
             for _ in range(4):
                 self.spawn_slope_boulder()
 
-            # 5. Lantai berputar dengan rintangan tiang-tiang (dikurangi jadi 10 tiang agar jalur lega)
+            # 5. Lantai berputar dengan rintangan tiang-tiang
             pillar_rings = [
                 (82.0, 4, 0.0),
                 (176.0, 6, 0.5),
@@ -424,14 +461,16 @@ class GameRoom:
             for ring_dist, count_in_ring, phase_offset in pillar_rings:
                 for k in range(count_in_ring):
                     ang = phase_offset + (2.0 * math.pi * k) / count_in_ring
-                    self.turntable_pillars.append({
-                        "id": f"pillar_{p_idx}",
-                        "baseAngle": ang,
-                        "dist": ring_dist,
-                        "r": 16.0 if ring_dist > 140 else 18.0,
-                        "x": STAGE1_TURNTABLE["x"] + math.cos(ang) * ring_dist,
-                        "y": STAGE1_TURNTABLE["y"] + math.sin(ang) * ring_dist,
-                    })
+                    self.turntable_pillars.append(
+                        {
+                            "id": f"pillar_{p_idx}",
+                            "baseAngle": ang,
+                            "dist": ring_dist,
+                            "r": 16.0 if ring_dist > 140 else 18.0,
+                            "x": STAGE1_TURNTABLE["x"] + math.cos(ang) * ring_dist,
+                            "y": STAGE1_TURNTABLE["y"] + math.sin(ang) * ring_dist,
+                        }
+                    )
                     p_idx += 1
 
         elif self.mode_index == 2:
@@ -686,13 +725,21 @@ def throw_held_ball(r: GameRoom, holder: dict, ball: dict) -> None:
 
 
 def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
-    if attacker["punchCooldown"] > 0.0 or attacker["eliminated"] or attacker.get("isObserver") or attacker.get("isAdmin"):
+    if (
+        attacker["punchCooldown"] > 0.0
+        or attacker["eliminated"]
+        or attacker.get("isObserver")
+        or attacker.get("isAdmin")
+    ):
         return
     if is_hidden_after_finish(r, attacker):
         return
 
     if r.mode_index == 2:
-        held_ball = next((b for b in r.balls if not b["scored"] and b.get("holderId") == attacker["id"]), None)
+        held_ball = next(
+            (b for b in r.balls if not b["scored"] and b.get("holderId") == attacker["id"]),
+            None,
+        )
         if held_ball:
             attacker["punchCooldown"] = 0.55
             throw_held_ball(r, attacker, held_ball)
@@ -700,11 +747,21 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
 
     attacker["punchCooldown"] = 0.75
     attacker["punchAnimTimer"] = 0.28
-    r.emit_fx("punch", attacker["x"] + math.cos(attacker["facing"]) * 24, attacker["y"] + math.sin(attacker["facing"]) * 24, "#FFCA3A")
+    r.emit_fx(
+        "punch",
+        attacker["x"] + math.cos(attacker["facing"]) * 24,
+        attacker["y"] + math.sin(attacker["facing"]) * 24,
+        "#FFCA3A",
+    )
 
     reach = 64.0
     for target in all_entities:
-        if target["id"] == attacker["id"] or target["eliminated"] or target.get("isObserver") or target.get("isAdmin"):
+        if (
+            target["id"] == attacker["id"]
+            or target["eliminated"]
+            or target.get("isObserver")
+            or target.get("isAdmin")
+        ):
             continue
         if is_hidden_after_finish(r, target):
             continue
@@ -741,8 +798,12 @@ def apply_punch(r: GameRoom, attacker: dict, all_entities: List[dict]) -> None:
 
 def resolve_soft_entity_bounces(r: GameRoom, all_entities: List[dict]) -> None:
     active = [
-        e for e in all_entities
-        if not e["eliminated"] and not e.get("isObserver") and not e.get("isAdmin") and not is_hidden_after_finish(r, e)
+        e
+        for e in all_entities
+        if not e["eliminated"]
+        and not e.get("isObserver")
+        and not e.get("isAdmin")
+        and not is_hidden_after_finish(r, e)
     ]
     n = len(active)
     for i in range(n):
@@ -798,7 +859,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                 bot["input"]["punch"] = True
         else:
             ball_holders = [
-                e for e in all_entities
+                e
+                for e in all_entities
                 if e["id"] != bot["id"]
                 and not e["eliminated"]
                 and not e.get("isObserver")
@@ -806,9 +868,14 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                 and any(b["holderId"] == e["id"] for b in r.balls)
             ]
             if ball_holders and random.random() < 0.45:
-                target_holder = min(ball_holders, key=lambda e: math.hypot(e["x"] - bot["x"], e["y"] - bot["y"]))
+                target_holder = min(
+                    ball_holders, key=lambda e: math.hypot(e["x"] - bot["x"], e["y"] - bot["y"])
+                )
                 tx, ty = target_holder["x"], target_holder["y"]
-                if math.hypot(target_holder["x"] - bot["x"], target_holder["y"] - bot["y"]) < 62.0 and bot["punchCooldown"] <= 0.0:
+                if (
+                    math.hypot(target_holder["x"] - bot["x"], target_holder["y"] - bot["y"]) < 62.0
+                    and bot["punchCooldown"] <= 0.0
+                ):
                     bot["input"]["punch"] = True
             else:
                 avail = [b for b in r.balls if not b["scored"] and b["holderId"] is None]
@@ -822,12 +889,24 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
         if r.card_phase == "SEARCH_5S" and r.target_icon:
             matching = [p for p in r.panels if p["icon"] == r.target_icon]
             if matching:
-                pn = min(matching, key=lambda p: math.hypot((p["x"] + p["w"] * 0.5) - bot["x"], (p["y"] + p["h"] * 0.5) - bot["y"]))
+                pn = min(
+                    matching,
+                    key=lambda p: math.hypot((p["x"] + p["w"] * 0.5) - bot["x"], (p["y"] + p["h"] * 0.5) - bot["y"]),
+                )
                 tx = pn["x"] + pn["w"] * 0.5
                 ty = pn["y"] + pn["h"] * 0.5
                 for other in all_entities:
-                    if other["id"] != bot["id"] and not other["eliminated"] and not other.get("isObserver") and not other.get("isAdmin"):
-                        if math.hypot(other["x"] - bot["x"], other["y"] - bot["y"]) < 52.0 and bot["punchCooldown"] <= 0.0 and random.random() < 0.14:
+                    if (
+                        other["id"] != bot["id"]
+                        and not other["eliminated"]
+                        and not other.get("isObserver")
+                        and not other.get("isAdmin")
+                    ):
+                        if (
+                            math.hypot(other["x"] - bot["x"], other["y"] - bot["y"]) < 52.0
+                            and bot["punchCooldown"] <= 0.0
+                            and random.random() < 0.14
+                        ):
                             bot["input"]["punch"] = True
         else:
             tx = 1100.0 + math.sin(time.monotonic() * 1.5 + bot["aiSeed"]) * 340.0
@@ -840,11 +919,21 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
         if dist_center > cur_rad * 0.65:
             tx, ty = cx, cy
         else:
-            others = [e for e in all_entities if e["id"] != bot["id"] and not e["eliminated"] and not e.get("isObserver") and not e.get("isAdmin")]
+            others = [
+                e
+                for e in all_entities
+                if e["id"] != bot["id"]
+                and not e["eliminated"]
+                and not e.get("isObserver")
+                and not e.get("isAdmin")
+            ]
             if others:
                 nearest_e = min(others, key=lambda e: math.hypot(e["x"] - bot["x"], e["y"] - bot["y"]))
                 tx, ty = nearest_e["x"], nearest_e["y"]
-                if math.hypot(nearest_e["x"] - bot["x"], nearest_e["y"] - bot["y"]) < 58.0 and bot["punchCooldown"] <= 0.0:
+                if (
+                    math.hypot(nearest_e["x"] - bot["x"], nearest_e["y"] - bot["y"]) < 58.0
+                    and bot["punchCooldown"] <= 0.0
+                ):
                     bot["input"]["punch"] = True
             else:
                 tx, ty = cx, cy
@@ -898,7 +987,9 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
             ent[key] = max(0.0, ent[key] - DT)
 
     inp = ent["input"]
-    has_input = inp["up"] or inp["down"] or inp["left"] or inp["right"] or inp["jump"] or inp["dash"] or inp["punch"]
+    has_input = (
+        inp["up"] or inp["down"] or inp["left"] or inp["right"] or inp["jump"] or inp["dash"] or inp["punch"]
+    )
 
     if not ent["isBot"] and r.phase == "PLAYING" and not ent["finished"]:
         if not has_input:
@@ -1035,7 +1126,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 respawn_to_checkpoint(r, ent)
                 return
 
-        # 4. Tanjakan dengan batu jatuh (knockback & slip lebih ringan agar tidak tertahan lama)
+        # 4. Tanjakan dengan batu jatuh
         for bld in r.falling_boulders:
             if ent["z"] > 24.0:
                 continue
@@ -1177,303 +1268,355 @@ async def broadcast_room(r: GameRoom, base_payload: dict) -> None:
 
 
 async def room_loop(r: GameRoom) -> None:
-    while True:
-        start_t = time.monotonic()
-        human_list = list(r.players.values())
-        active_humans = r.get_active_human_players()
+    try:
+        while True:
+            start_t = time.monotonic()
+            human_list = list(r.players.values())
+            active_humans = r.get_active_human_players()
 
-        if not active_humans and not r.bots and not r.is_bot_mode:
-            if not human_list:
-                r.phase = "LOBBY"
-                r.host_id = None
-        else:
-            if not r.is_bot_mode and human_list and (not r.host_id or r.host_id not in r.players):
-                admins = [p for p in human_list if p.get("isAdmin")]
-                r.host_id = admins[0]["id"] if admins else human_list[0]["id"]
-                r.players[r.host_id]["isAdmin"] = True
-                r.players[r.host_id]["isObserver"] = True
-                r.players[r.host_id]["eliminated"] = True
+            # Bersihkan bot arena kosong setelah 15 detik tanpa pemain
+            if r.is_bot_mode and not r.clients:
+                if r.empty_since is None:
+                    r.empty_since = start_t
+                elif start_t - r.empty_since >= 15.0:
+                    rooms.pop(r.room_code, None)
+                    break
+            else:
+                r.empty_since = None
 
-            if r.phase == "LOBBY":
-                pass
+            if not active_humans and not r.bots and not r.is_bot_mode:
+                if not human_list:
+                    r.phase = "LOBBY"
+                    r.host_id = None
+            else:
+                if not r.is_bot_mode and human_list and (not r.host_id or r.host_id not in r.players):
+                    admins = [p for p in human_list if p.get("isAdmin")]
+                    r.host_id = admins[0]["id"] if admins else human_list[0]["id"]
+                    r.players[r.host_id]["isAdmin"] = True
+                    r.players[r.host_id]["isObserver"] = True
+                    r.players[r.host_id]["eliminated"] = True
 
-            elif r.phase == "STAGE_LOADING":
-                r.loading_elapsed += DT
-                r.timer = max(0.0, STAGE_LOADING_DURATION - r.loading_elapsed)
-                for p in human_list:
-                    p["input"] = empty_input()
-                    if p.get("isObserver") or p.get("isAdmin"):
-                        r.loading_ready_ids.add(p["id"])
+                if r.phase == "LOBBY":
+                    pass
 
-                active_human_ids = {p["id"] for p in active_humans}
-                all_humans_ready = active_human_ids.issubset(r.loading_ready_ids)
+                elif r.phase == "STAGE_LOADING":
+                    r.loading_elapsed += DT
+                    r.timer = max(0.0, STAGE_LOADING_DURATION - r.loading_elapsed)
+                    for p in human_list:
+                        p["input"] = empty_input()
+                        if p.get("isObserver") or p.get("isAdmin"):
+                            r.loading_ready_ids.add(p["id"])
 
-                if (r.loading_elapsed >= STAGE_LOADING_DURATION and all_humans_ready) or r.loading_elapsed >= STAGE_LOADING_MAX_WAIT:
-                    r.phase = "COUNTDOWN"
-                    r.timer = COUNTDOWN_DURATION
+                    active_human_ids = {p["id"] for p in active_humans}
+                    all_humans_ready = active_human_ids.issubset(r.loading_ready_ids)
 
-            elif r.phase == "COUNTDOWN":
-                r.timer -= DT
-                if r.timer <= 0.0:
-                    r.phase = "PLAYING"
-                    r.timer = ROUND_DURATION
+                    if (
+                        r.loading_elapsed >= STAGE_LOADING_DURATION and all_humans_ready
+                    ) or r.loading_elapsed >= STAGE_LOADING_MAX_WAIT:
+                        r.phase = "COUNTDOWN"
+                        r.timer = COUNTDOWN_DURATION
 
-            elif r.phase == "PLAYING":
-                r.timer -= DT
-                all_entities = [e for e in (human_list + r.bots) if not e.get("isObserver") and not e.get("isAdmin")]
-
-                if r.mode_index == 1:
-                    for sw in r.sweepers:
-                        sw["angle"] += sw["speed"] * DT
-
-                    for sq in r.squeeze_walls:
-                        sq["phase"] += sq["speed"] * DT
-                        osc = (math.sin(sq["phase"]) + 1.0) * 0.5
-                        sq["currentGap"] = round(64.0 + osc * (sq["baseGap"] - 64.0), 1)
-
-                    # Batu jatuh lebih jarang & maksimal 8 batu aktif agar tidak macet
-                    r.boulder_spawn_timer += DT
-                    if r.boulder_spawn_timer >= 1.35 and len(r.falling_boulders) < 8:
-                        r.boulder_spawn_timer = 0.0
-                        r.spawn_slope_boulder()
-
-                    y_min_b = WORLD["trackMin"] + 28.0
-                    y_max_b = WORLD["trackMax"] - 28.0
-                    for bld in r.falling_boulders:
-                        bld["x"] += bld["vx"] * DT
-                        bld["y"] += bld["vy"] * DT
-                        bld["angle"] += bld.get("spinSpeed", -6.0) * DT
-                        if bld["y"] < y_min_b + bld["r"]:
-                            bld["y"] = y_min_b + bld["r"]
-                            bld["vy"] = abs(bld["vy"]) * random.uniform(0.85, 1.1)
-                        elif bld["y"] > y_max_b - bld["r"]:
-                            bld["y"] = y_max_b - bld["r"]
-                            bld["vy"] = -abs(bld["vy"]) * random.uniform(0.85, 1.1)
-                        if bld["x"] < STAGE1_SLOPE["xStart"] - 40.0:
-                            bld["x"] = STAGE1_SLOPE["xEnd"] - random.uniform(10.0, 90.0)
-                            bld["y"] = random.uniform(y_min_b + 14.0, y_max_b - 14.0)
-                            bld["vx"] = random.uniform(-255.0, -145.0)
-                            bld["vy"] = random.uniform(-125.0, 125.0)
-
-                    r.turntable_angle += STAGE1_TURNTABLE["speed"] * DT
-                    for pil in r.turntable_pillars:
-                        ang_now = pil["baseAngle"] + r.turntable_angle
-                        pil["x"] = round(STAGE1_TURNTABLE["x"] + math.cos(ang_now) * pil["dist"], 1)
-                        pil["y"] = round(STAGE1_TURNTABLE["y"] + math.sin(ang_now) * pil["dist"], 1)
-
-                elif r.mode_index == 2:
-                    bk = r.basket
-                    for idx, b in enumerate(r.balls):
-                        if b["scored"]:
-                            continue
-                        if b.get("pickupCooldown", 0.0) > 0.0:
-                            b["pickupCooldown"] = max(0.0, b["pickupCooldown"] - DT)
-                        if b["holderId"] is not None:
-                            holder = next((e for e in all_entities if e["id"] == b["holderId"]), None)
-                            if not holder or holder.get("eliminated") or holder.get("isObserver") or holder.get("isAdmin"):
-                                b["holderId"] = None
-                                b["lastThrowerId"] = None
-                                b["thrown"] = False
-                            continue
-
-                        b["x"] += b["vx"] * DT
-                        b["y"] += b["vy"] * DT
-                        friction = (0.48 if b.get("thrown") else 0.14) ** DT
-                        b["vx"] *= friction
-                        b["vy"] *= friction
-
-                        speed_now = math.hypot(b["vx"], b["vy"])
-                        if speed_now < 110.0:
-                            b["thrown"] = False
-
-                        if b["x"] < 120.0 + b["r"]:
-                            b["x"] = 120.0 + b["r"]
-                            b["vx"] = abs(b["vx"]) * 0.72
-                        elif b["x"] > WORLD["width"] - 120.0 - b["r"]:
-                            b["x"] = WORLD["width"] - 120.0 - b["r"]
-                            b["vx"] = -abs(b["vx"]) * 0.72
-
-                        if b["y"] < WORLD["trackMin"] + b["r"] + 10.0:
-                            b["y"] = WORLD["trackMin"] + b["r"] + 10.0
-                            b["vy"] = abs(b["vy"]) * 0.72
-                        elif b["y"] > WORLD["trackMax"] - b["r"] - 10.0:
-                            b["y"] = WORLD["trackMax"] - b["r"] - 10.0
-                            b["vy"] = -abs(b["vy"]) * 0.72
-
-                        if speed_now >= 120.0 and math.hypot(b["x"] - bk["x"], b["y"] - bk["y"]) <= bk["r"]:
-                            thrower = next((e for e in all_entities if e["id"] == b.get("lastThrowerId")), None)
-                            if thrower:
-                                thrower["score"] += 150
-                            r.emit_fx("finish", bk["x"], bk["y"], "#8AC926")
-                            r.balls[idx] = make_random_ball(f"ball_{idx}_{random.randint(100, 999)}")
-                            r.emit_fx("jump", r.balls[idx]["x"], r.balls[idx]["y"], "#FF9F1C")
-
-                elif r.mode_index == 3:
-                    r.card_timer -= DT
-                    if r.card_phase == "SHUFFLE":
-                        if r.card_timer <= 0.0:
-                            r.start_card_search_phase()
-                    elif r.card_phase == "SEARCH_5S":
-                        if r.card_timer <= 0.0:
-                            r.resolve_card_round_elimination(all_entities)
-                            alive_now = [e for e in all_entities if not e["eliminated"] and not e.get("isObserver") and not e.get("isAdmin")]
-                            if r.card_round >= r.max_card_rounds or len(alive_now) <= 1:
-                                enter_podium(r, all_entities)
-                            else:
-                                r.deal_card_round(r.card_round + 1)
-
-                elif r.mode_index == 4:
-                    r.stage4_elapsed += DT
-                    cur_rad = get_stage4_current_radius(r)
-                    r.shrink_margin = round(max(0.0, STAGE4_ARENA["maxRadius"] - cur_rad), 1)
-
-                for ent in all_entities:
-                    update_entity(r, ent, all_entities)
-
-                resolve_soft_entity_bounces(r, all_entities)
-
-                active_entities = [
-                    e for e in all_entities
-                    if not e["eliminated"] and not e.get("isObserver") and not e.get("isAdmin") and not is_hidden_after_finish(r, e)
-                ]
-                round_ended_early = False
-                if r.mode_index == 1:
-                    round_ended_early = len(active_entities) == 0
-                elif r.mode_index == 3:
-                    round_ended_early = len(active_entities) <= 1
-                elif r.mode_index == 4:
-                    round_ended_early = len(active_entities) <= 1
-
-                if r.timer <= 0.0 or round_ended_early:
-                    enter_podium(r, all_entities)
-
-            elif r.phase == "PODIUM":
-                if not r.stay_on_podium and r.mode_index < 4 and r.round_number < 4:
+                elif r.phase == "COUNTDOWN":
                     r.timer -= DT
                     if r.timer <= 0.0:
-                        r.round_number += 1
-                        r.mode_index = r.round_number
-                        r.reset_round(carry_scores=True)
-                else:
-                    r.stay_on_podium = True
-                    r.timer = 0.0
+                        r.phase = "PLAYING"
+                        r.timer = ROUND_DURATION
 
-        human_list = list(r.players.values())
-        active_humans = r.get_active_human_players()
+                elif r.phase == "PLAYING":
+                    r.timer -= DT
+                    all_entities = [
+                        e for e in (human_list + r.bots) if not e.get("isObserver") and not e.get("isAdmin")
+                    ]
 
-        serialized_entities = [
-            {
-                "id": e["id"],
-                "name": e["name"],
-                "isBot": e["isBot"],
-                "isAdmin": e["isAdmin"],
-                "isObserver": e.get("isObserver", False),
-                "x": round(e["x"], 1),
-                "y": round(e["y"], 1),
-                "z": round(e["z"], 1),
-                "vx": round(e["vx"]),
-                "vy": round(e["vy"]),
-                "facing": round(e["facing"], 2),
-                "dashCooldown": round(e["dashCooldown"], 1),
-                "dashTimer": e["dashTimer"] > 0.0,
-                "punchAnimTimer": e["punchAnimTimer"] > 0.0,
-                "slipTimer": e["slipTimer"] > 0.0,
-                "stunTimer": e["stunTimer"] > 0.0,
-                "idleWarning": e["idleWarning"],
-                "eliminated": e["eliminated"],
-                "finished": e["finished"],
-                "hiddenAfterFinish": is_hidden_after_finish(r, e),
-                "score": e["score"],
-                "seqIndex": e["seqIndex"],
-                "color": e["color"],
-                "accent": e["accent"],
-                "hat": e["hat"],
-            }
-            for e in (active_humans + r.bots)
-            if not e.get("isObserver", False)
-            and not e.get("isAdmin", False)
-            and not e.get("eliminated", False)
-            and not is_hidden_after_finish(r, e)
-        ]
+                    if r.mode_index == 1:
+                        for sw in r.sweepers:
+                            sw["angle"] += sw["speed"] * DT
 
-        online_roster = [
-            {
-                "id": p["id"],
-                "name": p["name"],
-                "isAdmin": p["isAdmin"],
-                "isObserver": p.get("isObserver", False),
-                "isHost": p["id"] == r.host_id,
-                "score": p["score"],
-                "status": "ADMIN SPEC" if (p.get("isObserver") or p.get("isAdmin")) else ("FINIS" if p["finished"] else ("ELIMINASI" if p["eliminated"] else ("AFK!" if p["idleWarning"] else "ONLINE"))),
-            }
-            for p in sorted(active_humans, key=lambda item: -item["score"])
-        ]
+                        for sq in r.squeeze_walls:
+                            sq["phase"] += sq["speed"] * DT
+                            osc = (math.sin(sq["phase"]) + 1.0) * 0.5
+                            sq["currentGap"] = round(64.0 + osc * (sq["baseGap"] - 64.0), 1)
 
-        fx_batch = r.pending_fx
-        r.pending_fx = []
+                        r.boulder_spawn_timer += DT
+                        if r.boulder_spawn_timer >= 1.35 and len(r.falling_boulders) < 8:
+                            r.boulder_spawn_timer = 0.0
+                            r.spawn_slope_boulder()
 
-        stage4_cur_rad = get_stage4_current_radius(r)
-        rings_fallen = min(STAGE4_ARENA["totalRings"] - 1, max(0, int(r.stage4_elapsed // STAGE4_ARENA["collapseInterval"])))
-        active_rings = STAGE4_ARENA["totalRings"] - rings_fallen
+                        y_min_b = WORLD["trackMin"] + 28.0
+                        y_max_b = WORLD["trackMax"] - 28.0
+                        for bld in r.falling_boulders:
+                            bld["x"] += bld["vx"] * DT
+                            bld["y"] += bld["vy"] * DT
+                            bld["angle"] += bld.get("spinSpeed", -6.0) * DT
+                            if bld["y"] < y_min_b + bld["r"]:
+                                bld["y"] = y_min_b + bld["r"]
+                                bld["vy"] = abs(bld["vy"]) * random.uniform(0.85, 1.1)
+                            elif bld["y"] > y_max_b - bld["r"]:
+                                bld["y"] = y_max_b - bld["r"]
+                                bld["vy"] = -abs(bld["vy"]) * random.uniform(0.85, 1.1)
+                            if bld["x"] < STAGE1_SLOPE["xStart"] - 40.0:
+                                bld["x"] = STAGE1_SLOPE["xEnd"] - random.uniform(10.0, 90.0)
+                                bld["y"] = random.uniform(y_min_b + 14.0, y_max_b - 14.0)
+                                bld["vx"] = random.uniform(-255.0, -145.0)
+                                bld["vy"] = random.uniform(-125.0, 125.0)
 
-        await broadcast_room(r, {
-            "type": "state",
-            "roomCode": r.room_code,
-            "roomName": r.room_name,
-            "isBotMode": r.is_bot_mode,
-            "maxParticipants": MAX_PARTICIPANTS,
-            "minPlayers": MIN_ONLINE_PLAYERS,
-            "activePlayerCount": len(active_humans),
-            "hostId": r.host_id,
-            "phase": r.phase,
-            "loadingSessionKey": r.loading_session_key,
-            "modeIndex": r.mode_index,
-            "modeName": r.mode_name(),
-            "timer": max(0, math.ceil(r.timer)),
-            "roundNumber": r.round_number,
-            "winnerName": r.winner_name,
-            "standings": r.standings,
-            "stayOnPodium": bool(r.stay_on_podium or r.mode_index == 4 or r.round_number >= 4),
-            "sweepers": r.sweepers,
-            "squeezeWalls": r.squeeze_walls,
-            "bridge": STAGE1_BRIDGE,
-            "checkpoints": STAGE1_CHECKPOINTS,
-            "fallingBoulders": r.falling_boulders,
-            "turntable": {
-                "x": STAGE1_TURNTABLE["x"],
-                "y": STAGE1_TURNTABLE["y"],
-                "radius": STAGE1_TURNTABLE["radius"],
-                "angle": round(r.turntable_angle, 3),
-                "pillars": r.turntable_pillars,
-            },
-            "stage4Arena": {
-                "cx": STAGE4_ARENA["cx"],
-                "cy": STAGE4_ARENA["cy"],
-                "maxRadius": STAGE4_ARENA["maxRadius"],
-                "currentRadius": round(stage4_cur_rad, 1),
-                "totalRings": STAGE4_ARENA["totalRings"],
-                "activeRings": active_rings,
-                "collapseInterval": STAGE4_ARENA["collapseInterval"],
-                "nextCollapseIn": round(max(0.0, STAGE4_ARENA["collapseInterval"] - (r.stage4_elapsed % STAGE4_ARENA["collapseInterval"])), 1),
-            },
-            "balls": r.balls,
-            "basket": r.basket,
-            "panels": r.panels,
-            "cardBounds": r.card_bounds,
-            "targetIcon": r.target_icon,
-            "cardRound": r.card_round,
-            "maxCardRounds": r.max_card_rounds,
-            "cardPhase": r.card_phase,
-            "cardTimer": round(max(0.0, r.card_timer), 1),
-            "tvBig": r.tv_big,
-            "shrinkMargin": round(r.shrink_margin, 1),
-            "entities": serialized_entities,
-            "onlinePlayers": online_roster,
-            "fx": fx_batch,
-        })
+                        r.turntable_angle += STAGE1_TURNTABLE["speed"] * DT
+                        for pil in r.turntable_pillars:
+                            ang_now = pil["baseAngle"] + r.turntable_angle
+                            pil["x"] = round(STAGE1_TURNTABLE["x"] + math.cos(ang_now) * pil["dist"], 1)
+                            pil["y"] = round(STAGE1_TURNTABLE["y"] + math.sin(ang_now) * pil["dist"], 1)
 
-        elapsed = time.monotonic() - start_t
-        await asyncio.sleep(max(0.0, DT - elapsed))
+                    elif r.mode_index == 2:
+                        bk = r.basket
+                        for idx, b in enumerate(r.balls):
+                            if b["scored"]:
+                                continue
+                            if b.get("pickupCooldown", 0.0) > 0.0:
+                                b["pickupCooldown"] = max(0.0, b["pickupCooldown"] - DT)
+                            if b["holderId"] is not None:
+                                holder = next((e for e in all_entities if e["id"] == b["holderId"]), None)
+                                if (
+                                    not holder
+                                    or holder.get("eliminated")
+                                    or holder.get("isObserver")
+                                    or holder.get("isAdmin")
+                                ):
+                                    b["holderId"] = None
+                                    b["lastThrowerId"] = None
+                                    b["thrown"] = False
+                                continue
+
+                            b["x"] += b["vx"] * DT
+                            b["y"] += b["vy"] * DT
+                            friction = (0.48 if b.get("thrown") else 0.14) ** DT
+                            b["vx"] *= friction
+                            b["vy"] *= friction
+
+                            speed_now = math.hypot(b["vx"], b["vy"])
+                            if speed_now < 110.0:
+                                b["thrown"] = False
+
+                            if b["x"] < 120.0 + b["r"]:
+                                b["x"] = 120.0 + b["r"]
+                                b["vx"] = abs(b["vx"]) * 0.72
+                            elif b["x"] > WORLD["width"] - 120.0 - b["r"]:
+                                b["x"] = WORLD["width"] - 120.0 - b["r"]
+                                b["vx"] = -abs(b["vx"]) * 0.72
+
+                            if b["y"] < WORLD["trackMin"] + b["r"] + 10.0:
+                                b["y"] = WORLD["trackMin"] + b["r"] + 10.0
+                                b["vy"] = abs(b["vy"]) * 0.72
+                            elif b["y"] > WORLD["trackMax"] - b["r"] - 10.0:
+                                b["y"] = WORLD["trackMax"] - b["r"] - 10.0
+                                b["vy"] = -abs(b["vy"]) * 0.72
+
+                            if speed_now >= 120.0 and math.hypot(b["x"] - bk["x"], b["y"] - bk["y"]) <= bk["r"]:
+                                thrower = next(
+                                    (e for e in all_entities if e["id"] == b.get("lastThrowerId")), None
+                                )
+                                if thrower:
+                                    thrower["score"] += 150
+                                r.emit_fx("finish", bk["x"], bk["y"], "#8AC926")
+                                r.balls[idx] = make_random_ball(f"ball_{idx}_{random.randint(100, 999)}")
+                                r.emit_fx("jump", r.balls[idx]["x"], r.balls[idx]["y"], "#FF9F1C")
+
+                    elif r.mode_index == 3:
+                        r.card_timer -= DT
+                        if r.card_phase == "SHUFFLE":
+                            if r.card_timer <= 0.0:
+                                r.start_card_search_phase()
+                        elif r.card_phase == "SEARCH_5S":
+                            if r.card_timer <= 0.0:
+                                r.resolve_card_round_elimination(all_entities)
+                                alive_now = [
+                                    e
+                                    for e in all_entities
+                                    if not e["eliminated"] and not e.get("isObserver") and not e.get("isAdmin")
+                                ]
+                                if r.card_round >= r.max_card_rounds or len(alive_now) <= 1:
+                                    enter_podium(r, all_entities)
+                                else:
+                                    r.deal_card_round(r.card_round + 1)
+
+                    elif r.mode_index == 4:
+                        r.stage4_elapsed += DT
+                        cur_rad = get_stage4_current_radius(r)
+                        r.shrink_margin = round(max(0.0, STAGE4_ARENA["maxRadius"] - cur_rad), 1)
+
+                    for ent in all_entities:
+                        update_entity(r, ent, all_entities)
+
+                    resolve_soft_entity_bounces(r, all_entities)
+
+                    active_entities = [
+                        e
+                        for e in all_entities
+                        if not e["eliminated"]
+                        and not e.get("isObserver")
+                        and not e.get("isAdmin")
+                        and not is_hidden_after_finish(r, e)
+                    ]
+                    round_ended_early = False
+                    if r.mode_index == 1:
+                        round_ended_early = len(active_entities) == 0
+                    elif r.mode_index == 3:
+                        round_ended_early = len(active_entities) <= 1
+                    elif r.mode_index == 4:
+                        round_ended_early = len(active_entities) <= 1
+
+                    if r.timer <= 0.0 or round_ended_early:
+                        enter_podium(r, all_entities)
+
+                elif r.phase == "PODIUM":
+                    if not r.stay_on_podium and r.mode_index < 4 and r.round_number < 4:
+                        r.timer -= DT
+                        if r.timer <= 0.0:
+                            r.round_number += 1
+                            r.mode_index = r.round_number
+                            r.reset_round(carry_scores=True)
+                    else:
+                        r.stay_on_podium = True
+                        r.timer = 0.0
+
+            human_list = list(r.players.values())
+            active_humans = r.get_active_human_players()
+
+            serialized_entities = [
+                {
+                    "id": e["id"],
+                    "name": e["name"],
+                    "isBot": e["isBot"],
+                    "isAdmin": e["isAdmin"],
+                    "isObserver": e.get("isObserver", False),
+                    "x": round(e["x"], 1),
+                    "y": round(e["y"], 1),
+                    "z": round(e["z"], 1),
+                    "vx": round(e["vx"]),
+                    "vy": round(e["vy"]),
+                    "facing": round(e["facing"], 2),
+                    "dashCooldown": round(e["dashCooldown"], 1),
+                    "dashTimer": e["dashTimer"] > 0.0,
+                    "punchAnimTimer": e["punchAnimTimer"] > 0.0,
+                    "slipTimer": e["slipTimer"] > 0.0,
+                    "stunTimer": e["stunTimer"] > 0.0,
+                    "idleWarning": e["idleWarning"],
+                    "eliminated": e["eliminated"],
+                    "finished": e["finished"],
+                    "hiddenAfterFinish": is_hidden_after_finish(r, e),
+                    "score": e["score"],
+                    "seqIndex": e["seqIndex"],
+                    "color": e["color"],
+                    "accent": e["accent"],
+                    "hat": e["hat"],
+                }
+                for e in (active_humans + r.bots)
+                if not e.get("isObserver", False)
+                and not e.get("isAdmin", False)
+                and not e.get("eliminated", False)
+                and not is_hidden_after_finish(r, e)
+            ]
+
+            online_roster = [
+                {
+                    "id": p["id"],
+                    "name": p["name"],
+                    "isAdmin": p["isAdmin"],
+                    "isObserver": p.get("isObserver", False),
+                    "isHost": p["id"] == r.host_id,
+                    "score": p["score"],
+                    "status": (
+                        "ADMIN SPEC"
+                        if (p.get("isObserver") or p.get("isAdmin"))
+                        else (
+                            "FINIS"
+                            if p["finished"]
+                            else ("ELIMINASI" if p["eliminated"] else ("AFK!" if p["idleWarning"] else "ONLINE"))
+                        )
+                    ),
+                }
+                for p in sorted(active_humans, key=lambda item: -item["score"])
+            ]
+
+            fx_batch = r.pending_fx
+            r.pending_fx = []
+
+            stage4_cur_rad = get_stage4_current_radius(r)
+            rings_fallen = min(
+                STAGE4_ARENA["totalRings"] - 1,
+                max(0, int(r.stage4_elapsed // STAGE4_ARENA["collapseInterval"])),
+            )
+            active_rings = STAGE4_ARENA["totalRings"] - rings_fallen
+
+            await broadcast_room(
+                r,
+                {
+                    "type": "state",
+                    "roomCode": r.room_code,
+                    "roomName": r.room_name,
+                    "isBotMode": r.is_bot_mode,
+                    "maxParticipants": MAX_PARTICIPANTS,
+                    "minPlayers": MIN_ONLINE_PLAYERS,
+                    "activePlayerCount": len(active_humans),
+                    "hostId": r.host_id,
+                    "phase": r.phase,
+                    "loadingSessionKey": r.loading_session_key,
+                    "modeIndex": r.mode_index,
+                    "modeName": r.mode_name(),
+                    "timer": max(0, math.ceil(r.timer)),
+                    "roundNumber": r.round_number,
+                    "winnerName": r.winner_name,
+                    "standings": r.standings,
+                    "stayOnPodium": bool(r.stay_on_podium or r.mode_index == 4 or r.round_number >= 4),
+                    "sweepers": r.sweepers,
+                    "squeezeWalls": r.squeeze_walls,
+                    "bridge": STAGE1_BRIDGE,
+                    "checkpoints": STAGE1_CHECKPOINTS,
+                    "fallingBoulders": r.falling_boulders,
+                    "turntable": {
+                        "x": STAGE1_TURNTABLE["x"],
+                        "y": STAGE1_TURNTABLE["y"],
+                        "radius": STAGE1_TURNTABLE["radius"],
+                        "angle": round(r.turntable_angle, 3),
+                        "pillars": r.turntable_pillars,
+                    },
+                    "stage4Arena": {
+                        "cx": STAGE4_ARENA["cx"],
+                        "cy": STAGE4_ARENA["cy"],
+                        "maxRadius": STAGE4_ARENA["maxRadius"],
+                        "currentRadius": round(stage4_cur_rad, 1),
+                        "totalRings": STAGE4_ARENA["totalRings"],
+                        "activeRings": active_rings,
+                        "collapseInterval": STAGE4_ARENA["collapseInterval"],
+                        "nextCollapseIn": round(
+                            max(
+                                0.0,
+                                STAGE4_ARENA["collapseInterval"]
+                                - (r.stage4_elapsed % STAGE4_ARENA["collapseInterval"]),
+                            ),
+                            1,
+                        ),
+                    },
+                    "balls": r.balls,
+                    "basket": r.basket,
+                    "panels": r.panels,
+                    "cardBounds": r.card_bounds,
+                    "targetIcon": r.target_icon,
+                    "cardRound": r.card_round,
+                    "maxCardRounds": r.max_card_rounds,
+                    "cardPhase": r.card_phase,
+                    "cardTimer": round(max(0.0, r.card_timer), 1),
+                    "tvBig": r.tv_big,
+                    "shrinkMargin": round(r.shrink_margin, 1),
+                    "entities": serialized_entities,
+                    "onlinePlayers": online_roster,
+                    "fx": fx_batch,
+                },
+            )
+
+            elapsed = time.monotonic() - start_t
+            await asyncio.sleep(max(0.0, DT - elapsed))
+    except asyncio.CancelledError:
+        pass
 
 
 @app.on_event("startup")
@@ -1490,6 +1633,20 @@ async def index():
     return {"status": "ok", "message": "static/index.html belum ditemukan"}
 
 
+def _cleanup_client_from_room(room: GameRoom | None, client_id: str) -> None:
+    if not room:
+        return
+    room.clients.pop(client_id, None)
+    room.players.pop(client_id, None)
+    room.loading_ready_ids.discard(client_id)
+    if room.host_id == client_id:
+        rem = list(room.players.keys())
+        room.host_id = rem[0] if rem else None
+        if room.host_id and room.host_id in room.players:
+            room.players[room.host_id]["isAdmin"] = True
+            room.players[room.host_id]["isObserver"] = True
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
@@ -1501,6 +1658,8 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         while True:
             msg = await ws.receive_json()
+            if not isinstance(msg, dict):
+                continue
             msg_type = msg.get("type")
 
             if msg_type == "ping":
@@ -1511,21 +1670,26 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "play_bots":
                 raw_name = str(msg.get("name", "Player"))
-                admin_flag = bool(msg.get("isAdmin", False)) or bool(msg.get("isObserver", False)) or raw_name.strip().lower().startswith("admin")
+                admin_flag = (
+                    bool(msg.get("isAdmin", False))
+                    or bool(msg.get("isObserver", False))
+                    or raw_name.strip().lower().startswith("admin")
+                )
                 clean_name = "Admin" if admin_flag else (re.sub(r"[<>]", "", raw_name).strip()[:14] or "Player")
 
                 bot_code = f"BOT{random.randint(1000, 9999)}"
-                bot_room = GameRoom(bot_code, f"Bot Arena {bot_code}", is_bot_mode=True, host_id=client_id if admin_flag else None)
+                bot_room = GameRoom(
+                    bot_code,
+                    f"Bot Arena {bot_code}",
+                    is_bot_mode=True,
+                    host_id=client_id if admin_flag else None,
+                )
                 bot_room.mode_index = 1
                 bot_room.round_number = 1
                 rooms[bot_code] = bot_room
                 asyncio.create_task(room_loop(bot_room))
 
-                if current_room:
-                    current_room.clients.pop(client_id, None)
-                    current_room.players.pop(client_id, None)
-                    current_room.loading_ready_ids.discard(client_id)
-
+                _cleanup_client_from_room(current_room, client_id)
                 current_room = bot_room
                 ent = current_room.make_entity(
                     client_id,
@@ -1539,44 +1703,59 @@ async def websocket_endpoint(ws: WebSocket):
                 current_room.clients[client_id] = ws
                 current_room.reset_round(carry_scores=False)
 
-                await ws.send_json({
-                    "type": "joined",
-                    "id": client_id,
-                    "name": clean_name,
-                    "roomCode": current_room.room_code,
-                    "roomName": current_room.room_name,
-                    "isBotMode": True,
-                    "isAdmin": admin_flag,
-                    "isObserver": admin_flag,
-                    "isHost": admin_flag,
-                    "world": WORLD,
-                })
+                await ws.send_json(
+                    {
+                        "type": "joined",
+                        "id": client_id,
+                        "name": clean_name,
+                        "roomCode": current_room.room_code,
+                        "roomName": current_room.room_name,
+                        "isBotMode": True,
+                        "isAdmin": admin_flag,
+                        "isObserver": admin_flag,
+                        "isHost": admin_flag,
+                        "world": WORLD,
+                    }
+                )
 
             elif msg_type in ("create_and_join", "join"):
                 raw_name = str(msg.get("name", ""))
-                is_admin = bool(msg.get("isAdmin", False)) or bool(msg.get("isObserver", False)) or raw_name.strip().lower().startswith("admin")
+                is_admin = (
+                    bool(msg.get("isAdmin", False))
+                    or bool(msg.get("isObserver", False))
+                    or raw_name.strip().lower().startswith("admin")
+                )
 
                 if msg_type == "create_and_join":
                     raw_code = str(msg.get("roomCode", "")).upper()
                     clean_code = re.sub(r"[^A-Z0-9]", "", raw_code)[:8]
                     if not clean_code:
                         clean_code = "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k=5))
-                    room_title = re.sub(r"[<>]", "", str(msg.get("roomName", f"Lobby {clean_code}"))).strip()[:20] or f"Lobby {clean_code}"
-                    new_r = GameRoom(clean_code, room_title, is_bot_mode=False, host_id=client_id if is_admin else None)
+                    room_title = (
+                        re.sub(r"[<>]", "", str(msg.get("roomName", f"Lobby {clean_code}"))).strip()[:20]
+                        or f"Lobby {clean_code}"
+                    )
+                    new_r = GameRoom(
+                        clean_code,
+                        room_title,
+                        is_bot_mode=False,
+                        host_id=client_id if is_admin else None,
+                    )
                     rooms[clean_code] = new_r
                     asyncio.create_task(room_loop(new_r))
                 else:
                     clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "MAIN")).upper())[:8] or "MAIN"
                     if clean_code not in rooms or rooms[clean_code].is_bot_mode:
-                        new_r = GameRoom(clean_code, f"Lobby {clean_code}", is_bot_mode=False, host_id=client_id if is_admin else None)
+                        new_r = GameRoom(
+                            clean_code,
+                            f"Lobby {clean_code}",
+                            is_bot_mode=False,
+                            host_id=client_id if is_admin else None,
+                        )
                         rooms[clean_code] = new_r
                         asyncio.create_task(room_loop(new_r))
 
-                if current_room:
-                    current_room.clients.pop(client_id, None)
-                    current_room.players.pop(client_id, None)
-                    current_room.loading_ready_ids.discard(client_id)
-
+                _cleanup_client_from_room(current_room, client_id)
                 current_room = rooms[clean_code]
                 if not current_room.host_id:
                     current_room.host_id = client_id
@@ -1588,7 +1767,7 @@ async def websocket_endpoint(ws: WebSocket):
                     is_admin=is_admin,
                 )
 
-                is_host = (current_room.host_id == client_id)
+                is_host = current_room.host_id == client_id
                 final_admin = bool(is_admin or is_host)
 
                 idx = len(current_room.get_active_human_players())
@@ -1602,18 +1781,20 @@ async def websocket_endpoint(ws: WebSocket):
                 )
                 current_room.clients[client_id] = ws
 
-                await ws.send_json({
-                    "type": "joined",
-                    "id": client_id,
-                    "name": unique_name,
-                    "roomCode": current_room.room_code,
-                    "roomName": current_room.room_name,
-                    "isBotMode": False,
-                    "isAdmin": final_admin,
-                    "isObserver": final_admin,
-                    "isHost": is_host,
-                    "world": WORLD,
-                })
+                await ws.send_json(
+                    {
+                        "type": "joined",
+                        "id": client_id,
+                        "name": unique_name,
+                        "roomCode": current_room.room_code,
+                        "roomName": current_room.room_name,
+                        "isBotMode": False,
+                        "isAdmin": final_admin,
+                        "isObserver": final_admin,
+                        "isHost": is_host,
+                        "world": WORLD,
+                    }
+                )
 
             elif msg_type == "start_game" and current_room:
                 p = current_room.players.get(client_id)
@@ -1631,25 +1812,26 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "loading_done" and current_room:
                 req_key = str(msg.get("sessionKey", ""))
-                if current_room.phase == "STAGE_LOADING" and (not req_key or req_key == current_room.loading_session_key):
+                if current_room.phase == "STAGE_LOADING" and (
+                    not req_key or req_key == current_room.loading_session_key
+                ):
                     current_room.loading_ready_ids.add(client_id)
 
             elif msg_type == "leave_to_menu" and current_room:
-                current_room.clients.pop(client_id, None)
-                current_room.players.pop(client_id, None)
-                current_room.loading_ready_ids.discard(client_id)
-                if current_room.host_id == client_id:
-                    rem = list(current_room.players.keys())
-                    current_room.host_id = rem[0] if rem else None
-                    if current_room.host_id:
-                        current_room.players[current_room.host_id]["isAdmin"] = True
-                        current_room.players[current_room.host_id]["isObserver"] = True
+                _cleanup_client_from_room(current_room, client_id)
                 current_room = None
                 await ws.send_json({"type": "left_to_menu", "rooms": get_rooms_summary()})
 
             elif msg_type == "input" and current_room:
                 p = current_room.players.get(client_id)
-                if p and not p.get("isObserver") and not p.get("isAdmin") and not p.get("eliminated") and current_room.phase != "STAGE_LOADING" and not is_hidden_after_finish(current_room, p):
+                if (
+                    p
+                    and not p.get("isObserver")
+                    and not p.get("isAdmin")
+                    and not p.get("eliminated")
+                    and current_room.phase != "STAGE_LOADING"
+                    and not is_hidden_after_finish(current_room, p)
+                ):
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
@@ -1663,19 +1845,11 @@ async def websocket_endpoint(ws: WebSocket):
     except Exception:
         pass
     finally:
-        if current_room:
-            current_room.clients.pop(client_id, None)
-            current_room.players.pop(client_id, None)
-            current_room.loading_ready_ids.discard(client_id)
-            if current_room.host_id == client_id:
-                rem = list(current_room.players.keys())
-                current_room.host_id = rem[0] if rem else None
-                if current_room.host_id:
-                    current_room.players[current_room.host_id]["isAdmin"] = True
-                    current_room.players[current_room.host_id]["isObserver"] = True
+        _cleanup_client_from_room(current_room, client_id)
 
 
 if __name__ == "__main__":
     import uvicorn
+
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)
