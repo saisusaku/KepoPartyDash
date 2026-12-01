@@ -1503,7 +1503,10 @@ async def websocket_endpoint(ws: WebSocket):
             msg = await ws.receive_json()
             msg_type = msg.get("type")
 
-            if msg_type == "list_rooms":
+            if msg_type == "ping":
+                await ws.send_json({"type": "pong"})
+
+            elif msg_type == "list_rooms":
                 await ws.send_json({"type": "rooms", "rooms": get_rooms_summary()})
 
             elif msg_type == "play_bots":
