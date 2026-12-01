@@ -417,14 +417,12 @@ class GameRoom:
         self.stay_on_podium = False
 
         if self.mode_index == 1:
-            # 1. Rintangan berputar
             self.sweepers = [
                 {"id": "sw1", "x": 460, "y": 250, "length": 130, "thickness": 18, "angle": 0.0, "speed": 2.3, "color": "#FF477E"},
                 {"id": "sw2", "x": 460, "y": 510, "length": 130, "thickness": 18, "angle": 1.4, "speed": -2.3, "color": "#FF477E"},
                 {"id": "sw3", "x": 820, "y": 380, "length": 185, "thickness": 20, "angle": 0.5, "speed": 2.7, "color": "#FF9F1C"},
             ]
 
-            # 2. Tembok menjepit (sebelum checkpoint 1)
             self.squeeze_walls = [
                 {
                     "id": "sq1",
@@ -448,11 +446,9 @@ class GameRoom:
                 },
             ]
 
-            # 4. Tanjakan dengan batu jatuh
             for _ in range(4):
                 self.spawn_slope_boulder()
 
-            # 5. Lantai berputar dengan rintangan tiang-tiang
             pillar_rings = [
                 (82.0, 4, 0.0),
                 (176.0, 6, 0.5),
@@ -1080,7 +1076,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         clamp_to_card_area(ent)
 
     if r.mode_index == 1 and r.phase == "PLAYING":
-        # 1. Rintangan berputar
         for sw in r.sweepers:
             if ent["z"] > 24.0:
                 continue
@@ -1103,7 +1098,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.18
                 r.emit_fx("hit", cx, cy, sw["color"])
 
-        # 2. Tembok menjepit
         for sq in r.squeeze_walls:
             half_w = sq["width"] * 0.5 + ent["radius"]
             if abs(ent["x"] - sq["cx"]) < half_w:
@@ -1120,13 +1114,11 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                     ent["slipTimer"] = 0.45
                     r.emit_fx("hit", ent["x"], bot_edge, "#FF595E")
 
-        # 3. Jembatan kecil
         if STAGE1_BRIDGE["xStart"] <= ent["x"] <= STAGE1_BRIDGE["xEnd"] and ent["z"] == 0.0:
             if ent["y"] < STAGE1_BRIDGE["yMin"] or ent["y"] > STAGE1_BRIDGE["yMax"]:
                 respawn_to_checkpoint(r, ent)
                 return
 
-        # 4. Tanjakan dengan batu jatuh
         for bld in r.falling_boulders:
             if ent["z"] > 24.0:
                 continue
@@ -1143,7 +1135,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.14
                 r.emit_fx("hit", bld["x"], bld["y"], "#FF9F1C")
 
-        # 5. Lantai berputar dengan rintangan tiang-tiang
         for pil in r.turntable_pillars:
             if ent["z"] > 24.0:
                 continue
@@ -1274,11 +1265,11 @@ async def room_loop(r: GameRoom) -> None:
             human_list = list(r.players.values())
             active_humans = r.get_active_human_players()
 
-            # Bersihkan bot arena kosong setelah 15 detik tanpa pemain
+            # Bersihkan bot arena kosong setelah 90 detik tanpa pemain
             if r.is_bot_mode and not r.clients:
                 if r.empty_since is None:
                     r.empty_since = start_t
-                elif start_t - r.empty_since >= 15.0:
+                elif start_t - r.empty_since >= 90.0:
                     rooms.pop(r.room_code, None)
                     break
             else:
@@ -1667,6 +1658,72 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type == "list_rooms":
                 await ws.send_json({"type": "rooms", "rooms": get_rooms_summary()})
+
+            elif msg_type == "reconnect_room":
+                clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "")).upper())[:8]
+                target_room = rooms.get(clean_code)
+                if not target_room:
+                    await ws.send_json(
+                        {
+                            "type": "reconnect_failed",
+                            "message": "Sesi room sebelumnya sudah berakhir.",
+                        }
+                    )
+                    continue
+
+                raw_name = str(msg.get("name", "Player"))
+                is_admin = (
+                    bool(msg.get("isAdmin", False))
+                    or bool(msg.get("isObserver", False))
+                    or raw_name.strip().lower().startswith("admin")
+                )
+
+                _cleanup_client_from_room(current_room, client_id)
+                current_room = target_room
+                if not current_room.is_bot_mode and not current_room.host_id:
+                    current_room.host_id = client_id
+
+                sanitized_name = (
+                    re.sub(r"[<>]", "", raw_name).strip()[:14]
+                    or ("Admin" if is_admin else "Player")
+                )
+                unique_name, _was_adjusted = current_room.make_unique_player_name(
+                    sanitized_name,
+                    exclude_id=client_id,
+                    is_admin=is_admin,
+                )
+
+                is_host = (not current_room.is_bot_mode) and (current_room.host_id == client_id)
+                final_admin = bool(is_admin or is_host)
+                idx = len(current_room.get_active_human_players())
+
+                current_room.players[client_id] = current_room.make_entity(
+                    client_id,
+                    unique_name,
+                    False,
+                    final_admin,
+                    idx,
+                    is_observer=final_admin,
+                )
+                current_room.clients[client_id] = ws
+                if current_room.phase == "STAGE_LOADING":
+                    current_room.loading_ready_ids.add(client_id)
+
+                await ws.send_json(
+                    {
+                        "type": "joined",
+                        "id": client_id,
+                        "name": unique_name,
+                        "roomCode": current_room.room_code,
+                        "roomName": current_room.room_name,
+                        "isBotMode": current_room.is_bot_mode,
+                        "isAdmin": final_admin,
+                        "isObserver": final_admin,
+                        "isHost": is_host,
+                        "isReconnect": True,
+                        "world": WORLD,
+                    }
+                )
 
             elif msg_type == "play_bots":
                 raw_name = str(msg.get("name", "Player"))
