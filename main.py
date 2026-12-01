@@ -376,9 +376,13 @@ class GameRoom:
         }
 
     def reset_round(self, carry_scores: bool = False) -> None:
+        # Pertahankan ronde dan stage aktif agar tidak tiba-tiba balik ke stage 1
+        self.mode_index = max(1, min(4, int(self.mode_index or 1)))
+        self.round_number = max(1, min(4, int(self.round_number or self.mode_index)))
+        self.stay_on_podium = False
+
         human_ids = list(self.players.keys())
         prev_bot_map = {b["id"]: b for b in self.bots}
-        self.stay_on_podium = False
 
         active_human_participants = 0
         observer_ids = set()
@@ -908,7 +912,6 @@ def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
         if len(alive) == 1:
             alive[0]["score"] += 1000
 
-    # Urutkan dari poin tertinggi ke terendah; yang bertahan sampai akhir diutamakan bila poin sama
     ordered = sorted(
         participants,
         key=lambda e: (-e["score"], bool(e.get("eliminated", False)), e.get("isBot", False)),
@@ -929,7 +932,6 @@ def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
     ]
     r.winner_name = ordered[0]["name"] if ordered else "-"
     r.phase = "PODIUM"
-    # Ronde 4 adalah ronde terakhir: selalu berhenti di podium dan menunggu kembali ke menu utama
     r.stay_on_podium = (r.mode_index == 4 or r.round_number >= 4)
     r.timer = 0.0 if r.stay_on_podium else 7.0
 
@@ -960,17 +962,13 @@ async def room_loop(r: GameRoom) -> None:
         human_list = list(r.players.values())
         active_humans = r.get_active_human_players()
 
-        if not human_list:
-            if r.is_bot_mode:
-                r.phase = "STAGE_LOADING"
-                r.timer = STAGE_LOADING_DURATION
-                r.loading_elapsed = 0.0
-                r.loading_ready_ids = set()
-            else:
+        # Admin / pengawas yang away atau terputus tidak boleh mereset ronde atau mengunci loading
+        if not active_humans and not r.bots and not r.is_bot_mode:
+            if not human_list:
                 r.phase = "LOBBY"
                 r.host_id = None
         else:
-            if not r.is_bot_mode and (not r.host_id or r.host_id not in r.players):
+            if not r.is_bot_mode and human_list and (not r.host_id or r.host_id not in r.players):
                 admins = [p for p in human_list if p.get("isAdmin")]
                 r.host_id = admins[0]["id"] if admins else human_list[0]["id"]
                 r.players[r.host_id]["isAdmin"] = True
@@ -1098,7 +1096,7 @@ async def room_loop(r: GameRoom) -> None:
                     r.timer -= DT
                     if r.timer <= 0.0:
                         r.round_number += 1
-                        r.mode_index = ((r.round_number - 1) % 4) + 1
+                        r.mode_index = r.round_number
                         r.reset_round(carry_scores=True)
                 else:
                     r.stay_on_podium = True
@@ -1339,7 +1337,8 @@ async def websocket_endpoint(ws: WebSocket):
                         current_room.mode_index = int(selected_mode)
                         current_room.round_number = int(selected_mode)
                     else:
-                        current_room.mode_index = ((current_room.round_number - 1) % 4) + 1
+                        current_room.round_number = 1
+                        current_room.mode_index = 1
                     current_room.reset_round(carry_scores=True)
 
             elif msg_type == "loading_done" and current_room:
