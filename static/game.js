@@ -3,6 +3,7 @@ const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || c
 
 const MAX_PARTICIPANTS = 30;
 const CULL_MARGIN = 160;
+const SESSION_STORAGE_KEY = 'partydash2d_active_session_v1';
 
 // Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
@@ -99,6 +100,43 @@ const dashBtnEl = document.getElementById('btn-dash');
 if (dashBarWrap) {
   dashBarWrap.classList.add('hidden');
   dashBarWrap.style.display = 'none';
+}
+
+// ============================================================================
+// PERSISTENSI SESI AKTIF (AGAR TIDAK RESET KE STAGE 1 SAAT PINDAH TAB/TUTUP)
+// ============================================================================
+function saveActiveSession(data) {
+  try {
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+      roomCode: data.roomCode || '',
+      name: data.name || 'Player',
+      isAdmin: Boolean(data.isAdmin),
+      isObserver: Boolean(data.isObserver || data.isAdmin),
+      savedAt: Date.now()
+    }));
+  } catch (_) {}
+}
+
+function loadActiveSession() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.roomCode) return null;
+    if (Date.now() - (parsed.savedAt || 0) > 1000 * 60 * 60 * 3) {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearActiveSession() {
+  try {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch (_) {}
 }
 
 // ============================================================================
@@ -627,6 +665,18 @@ document.addEventListener('visibilitychange', () => {
       stageLoadingState.active = false;
       stageLoadingOverlay.style.display = 'none';
     }
+    const saved = loadActiveSession();
+    if (saved && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      connectSocket();
+    } else if (saved && !myId) {
+      sendWs({
+        type: 'reconnect_room',
+        roomCode: saved.roomCode,
+        name: saved.name,
+        isAdmin: saved.isAdmin,
+        isObserver: saved.isObserver
+      });
+    }
     syncBgmWithGameState();
   }
 });
@@ -641,6 +691,10 @@ window.addEventListener('blur', () => {
 
 window.addEventListener('focus', () => {
   if (!isAppInBackground()) {
+    const saved = loadActiveSession();
+    if (saved && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      connectSocket();
+    }
     syncBgmWithGameState();
   }
 });
@@ -928,10 +982,10 @@ function triggerStageLoadingIfNeeded(state) {
 
   preloadStageAssets(stageNum);
 
-  if (isAppInBackground() && state.phase === 'PLAYING') {
+  // Jika ronde sudah aktif berjalan (mis. saat reconnect/pindah tab/masuk di tengah jalan), langsung masuk tanpa menahan 10s
+  if ((isAppInBackground() && state.phase === 'PLAYING') || (state.phase === 'PLAYING' && typeof state.timer === 'number' && state.timer < 55)) {
     stageLoadingState.shownSessions.add(sessionKey);
     stageLoadingState.active = false;
-    stageLoadingState.doneSent = true;
     stageLoadingOverlay.style.display = 'none';
     sendWs({ type: 'loading_done', sessionKey });
     return;
@@ -1286,6 +1340,7 @@ let fullMapView = false;
 let spectatorIndex = 0;
 let pendingJoinPayload = null;
 let ws = null;
+window.ws = null;
 
 let world = { width: 4200, height: 760, startPos: 150, finishPos: 3960, trackMin: 115, trackMax: 645 };
 let serverState = null;
@@ -1362,6 +1417,7 @@ backToMenuBtn.addEventListener('click', () => {
 });
 
 function returnToMainMenu() {
+  clearActiveSession();
   sendWs({ type: 'leave_to_menu' });
   myId = null;
   isAdminMode = false;
@@ -2187,13 +2243,30 @@ function renderOnlinePlayers(roster) {
 }
 
 function connectSocket() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+  window.ws = ws;
 
   ws.onopen = () => {
-    sendWs({ type: 'list_rooms' });
-    if (pendingJoinPayload) {
+    const saved = loadActiveSession();
+    if (saved && saved.roomCode) {
+      // Pulihkan sesi room yang sedang berjalan tanpa mengulang dari Stage 1
+      sendWs({
+        type: 'reconnect_room',
+        roomCode: saved.roomCode,
+        name: saved.name,
+        isAdmin: saved.isAdmin,
+        isObserver: saved.isObserver
+      });
+      pendingJoinPayload = null;
+    } else if (pendingJoinPayload) {
       sendWs(pendingJoinPayload);
+      pendingJoinPayload = null;
+    } else {
+      sendWs({ type: 'list_rooms' });
     }
   };
 
@@ -2205,10 +2278,20 @@ function connectSocket() {
       return;
     }
 
-    if (msg.type === 'rooms') {
+    if (msg.type === 'pong') {
+      return;
+    } else if (msg.type === 'rooms') {
       renderRoomList(msg.rooms);
     } else if (msg.type === 'left_to_menu') {
+      clearActiveSession();
       renderRoomList(msg.rooms);
+    } else if (msg.type === 'reconnect_failed') {
+      clearActiveSession();
+      myId = null;
+      if (joinScreen) joinScreen.classList.remove('hidden');
+      if (hud) hud.classList.add('hidden');
+      showMenuNotice(msg.message || 'Sesi room sebelumnya sudah berakhir.');
+      sendWs({ type: 'list_rooms' });
     } else if (msg.type === 'name_taken' || msg.type === 'error') {
       if (msg.assignedName && playerNameInput && !isAdminSelectionActive()) {
         playerNameInput.value = msg.assignedName;
@@ -2226,10 +2309,20 @@ function connectSocket() {
           playerNameInput.value = msg.name;
         }
       }
+
+      saveActiveSession({
+        roomCode: msg.roomCode,
+        name: myNameFallback,
+        isAdmin: isAdminMode,
+        isObserver: isObserverMode
+      });
+
       showMenuNotice('');
       world = msg.world || world;
-      fullMapView = false;
-      stageLoadingState.shownSessions.clear();
+      if (!msg.isReconnect) {
+        fullMapView = false;
+        stageLoadingState.shownSessions.clear();
+      }
       eliminatedBannerState.active = false;
       eliminatedBannerState.wasEliminated = false;
       eliminatedBigBanner.style.display = 'none';
@@ -2733,6 +2826,7 @@ function drawTouchAnalog() {
 }
 
 function submitPlayBots() {
+  clearActiveSession();
   const adminFlag = isAdminSelectionActive();
   const nameVal = adminFlag
     ? 'Admin'
@@ -2751,6 +2845,7 @@ function submitPlayBots() {
     connectSocket();
   } else {
     sendWs(pendingJoinPayload);
+    pendingJoinPayload = null;
   }
 }
 
@@ -2761,6 +2856,7 @@ if (playBotBtn) {
 if (joinForm) {
   joinForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    clearActiveSession();
     const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || 'MAIN').toUpperCase();
     if (roomCodeInput) roomCodeInput.value = codeVal;
     pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal });
@@ -2768,12 +2864,14 @@ if (joinForm) {
       connectSocket();
     } else {
       sendWs(pendingJoinPayload);
+      pendingJoinPayload = null;
     }
   });
 }
 
 if (createBtn) {
   createBtn.addEventListener('click', () => {
+    clearActiveSession();
     const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
     const titleVal = (roomTitleInput && roomTitleInput.value.trim()) || '';
     pendingJoinPayload = buildJoinPayload('create_and_join', {
@@ -2784,6 +2882,7 @@ if (createBtn) {
       connectSocket();
     } else {
       sendWs(pendingJoinPayload);
+      pendingJoinPayload = null;
     }
   });
 }
@@ -2822,7 +2921,6 @@ function drawArena() {
   const bounds = getViewBounds();
   const vr = getVisibleWorldRect();
 
-  // Gelombang hanya digambar pada area X/Y yang terlihat di layar
   const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
   const endGx = Math.min(bounds.w, vr.maxX);
   const startGy = Math.max(30, Math.floor(vr.minY / 170) * 170);
@@ -2923,7 +3021,6 @@ function drawArena() {
       ctx.stroke();
     }
 
-    // Zona batu jatuh diperlebar/lebih lancar agar pemain tidak gampang macet
     if (vr.maxX >= 2420 && vr.minX <= 3120) {
       ctx.fillStyle = 'rgba(255, 159, 28, 0.18)';
       ctx.fillRect(2420, world.trackMin + 6, 700, trackH - 12);
@@ -3133,7 +3230,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  // Kurangi kepadatan visual batu jatuh yang terlalu menumpuk di layar
   const boulders = serverState.fallingBoulders || [];
   for (let i = 0; i < boulders.length; i++) {
     if (i % 2 === 1 && boulders.length > 8) continue;
@@ -3153,7 +3249,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  // Kurangi kepadatan visual tiang pada turntable agar tidak memblokir jalur terlalu rapat
   const tt = serverState.turntable;
   if (tt && Array.isArray(tt.pillars)) {
     for (let i = 0; i < tt.pillars.length; i++) {
@@ -3327,12 +3422,16 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
+  // Indikator visual efek TERPLESET (slipTimer)
   if (ent.slipTimer) {
+    ctx.save();
     ctx.strokeStyle = '#00F5D4';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 5]);
     ctx.beginPath();
-    ctx.arc(0, bodyY, (ent.radius || 22) + 8, 0, Math.PI * 2);
+    ctx.ellipse(0, 6, (ent.radius || 22) + 10, 12, 0, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
   }
 
   const topHeadY = bodyY - targetHeight * 0.72 - 10;
