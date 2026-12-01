@@ -126,7 +126,7 @@ function applyMobaControllerLayout() {
 
   mobileControls.style.cssText = `
     position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + 64px);
+    bottom: calc(env(safe-area-inset-top, 0px) + 64px);
     right: calc(env(safe-area-inset-right, 0px) + 16px);
     bottom: auto;
     left: auto;
