@@ -376,7 +376,6 @@ class GameRoom:
         }
 
     def reset_round(self, carry_scores: bool = False) -> None:
-        # Pertahankan ronde dan stage aktif agar tidak tiba-tiba balik ke stage 1
         self.mode_index = max(1, min(4, int(self.mode_index or 1)))
         self.round_number = max(1, min(4, int(self.round_number or self.mode_index)))
         self.stay_on_podium = False
@@ -962,7 +961,6 @@ async def room_loop(r: GameRoom) -> None:
         human_list = list(r.players.values())
         active_humans = r.get_active_human_players()
 
-        # Admin / pengawas yang away atau terputus tidak boleh mereset ronde atau mengunci loading
         if not active_humans and not r.bots and not r.is_bot_mode:
             if not human_list:
                 r.phase = "LOBBY"
