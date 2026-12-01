@@ -1,5 +1,5 @@
 const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
 
 // Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
@@ -495,7 +495,7 @@ initSideTabsInMenu();
 syncAdminInputState();
 
 // ============================================================================
-// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + AUTO PAUSE SAAT PINDAH TAB
+// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + PRELOAD & AUTO PAUSE
 // ============================================================================
 const BGM_TRACKS = {
   menu: '/static/menuutama.mp3',
@@ -512,6 +512,19 @@ bgmPlayer.muted = false;
 bgmPlayer.volume = 0.5;
 
 let currentBgmKey = null;
+const bgmPreloadCache = {};
+
+function preloadBgmTrack(trackKey) {
+  const src = BGM_TRACKS[trackKey];
+  if (!src) return;
+  if (!bgmPreloadCache[trackKey]) {
+    const aud = new Audio();
+    aud.preload = 'auto';
+    aud.src = src;
+    aud.load();
+    bgmPreloadCache[trackKey] = aud;
+  }
+}
 
 function isAppInBackground() {
   return Boolean(document.hidden || document.visibilityState === 'hidden');
@@ -634,7 +647,7 @@ window.addEventListener('focus', () => {
 });
 
 // ============================================================================
-// PANDUAN & SCREENSHOT TIAP STAGE (LOADING 10 DETIK)
+// PANDUAN, PRELOAD ASET & SCREENSHOT TIAP STAGE (LOADING 10 DETIK)
 // ============================================================================
 function createStagePreviewDataUri(stageNum) {
   const palettes = {
@@ -672,7 +685,7 @@ const STAGE_GUIDES = {
     fallbackImg: createStagePreviewDataUri(1),
     controls: 'Gerak: WASD / Panah / Analog · Lompat: Spasi · Dash: Shift / E · Pukul: F / J',
     tips: [
-      'Lewati 5 rintangan: palang berputar, tembok menjepit, jembatan kecil, tanjakan batu jatuh, dan lantai berputar tiang.',
+      'Lewati 5 rintangan: palang berputar, tembok menjepit, jembatan kecil, tanjakan batu jatuh menyebar, dan lantai berputar tiang.',
       'Checkpoint aktif otomatis setelah rintangan ke-2, ke-3, dan ke-4 agar tidak perlu ulang dari awal.',
       'Segera capai garis finish untuk mengamankan poin dan lolos ke ronde berikutnya.'
     ]
@@ -722,6 +735,7 @@ let stageLoadingState = {
   endAt: 0,
   remaining: 0,
   doneSent: false,
+  preloadedDone: false,
   shownSessions: new Set()
 };
 
@@ -759,7 +773,7 @@ stageLoadingOverlay.innerHTML = `
   ">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
       <div>
-        <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#00F5D4;">MEMUAT STAGE · MENUNGGU LOADING SELESAI</div>
+        <div id="stage-loading-status" style="font-size:12px;font-weight:800;letter-spacing:1px;color:#00F5D4;">MEMUAT STAGE & PRELOAD ASET...</div>
         <h2 id="stage-guide-title" style="margin:4px 0 0;font-size:20px;font-weight:900;color:#FFCA3A;">STAGE</h2>
       </div>
       <div id="stage-loading-countdown" style="
@@ -878,6 +892,30 @@ function getStageNumberFromState(state) {
   return null;
 }
 
+// Preload & warm-up aset saat fase STAGE_LOADING berjalan agar tidak lag saat mulai
+function preloadStageAssets(stageNum) {
+  if (spriteSheetImg && !spriteSheetImg.complete) {
+    spriteSheetImg.src = SPRITE_SHEET_URL;
+  }
+  preloadBgmTrack(`stage${stageNum}`);
+  preloadBgmTrack('menu');
+
+  const guide = STAGE_GUIDES[stageNum] || STAGE_GUIDES[1];
+  const preImg = new Image();
+  preImg.src = guide.screenshot;
+
+  if (spriteBank.loaded) {
+    for (const hue of PLAYER_HUE_SLOTS) {
+      for (const animKey of ['walk', 'run', 'punch']) {
+        const list = spriteBank[animKey] || [];
+        for (let f = 0; f < Math.min(3, list.length); f++) {
+          getTintedSpriteFrame(animKey, f, hue);
+        }
+      }
+    }
+  }
+}
+
 function triggerStageLoadingIfNeeded(state) {
   const stageNum = getStageNumberFromState(state);
   if (!stageNum) return;
@@ -885,6 +923,8 @@ function triggerStageLoadingIfNeeded(state) {
   const roundNum = state.roundNumber || stageNum;
   const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
   if (stageLoadingState.shownSessions.has(sessionKey)) return;
+
+  preloadStageAssets(stageNum);
 
   if (isAppInBackground() && state.phase === 'PLAYING') {
     stageLoadingState.shownSessions.add(sessionKey);
@@ -902,6 +942,7 @@ function triggerStageLoadingIfNeeded(state) {
   stageLoadingState.endAt = performance.now() + STAGE_LOADING_DURATION_SEC * 1000;
   stageLoadingState.remaining = STAGE_LOADING_DURATION_SEC;
   stageLoadingState.doneSent = false;
+  stageLoadingState.preloadedDone = false;
 
   eliminatedBannerState.active = false;
   eliminatedBannerState.remaining = 0;
@@ -916,6 +957,7 @@ function triggerStageLoadingIfNeeded(state) {
   const guide = STAGE_GUIDES[stageNum] || STAGE_GUIDES[1];
   document.getElementById('stage-guide-title').textContent = guide.title;
   document.getElementById('stage-guide-controls').textContent = guide.controls;
+  document.getElementById('stage-loading-status').textContent = 'MEMUAT STAGE & PRELOAD SPRITE / AUDIO...';
 
   const tipsEl = document.getElementById('stage-guide-tips');
   tipsEl.innerHTML = guide.tips.map(t => `<li>${t}</li>`).join('');
@@ -933,6 +975,13 @@ function triggerStageLoadingIfNeeded(state) {
 
 function updateStageLoadingAndEliminated(dt, meEnt) {
   if (stageLoadingState.active) {
+    if (!stageLoadingState.preloadedDone && spriteBank.loaded) {
+      stageLoadingState.preloadedDone = true;
+      preloadStageAssets(stageLoadingState.stageKey || 1);
+      const stEl = document.getElementById('stage-loading-status');
+      if (stEl) stEl.textContent = 'ASET SIAP · MENUNGGU WAKTU LOADING SELESAI';
+    }
+
     if (serverState && serverState.phase === 'PLAYING' && isAppInBackground()) {
       stageLoadingState.active = false;
       stageLoadingOverlay.style.display = 'none';
@@ -1124,6 +1173,7 @@ function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
     }
     fCtx.putImageData(fImg, 0, 0);
     frames.push(frameCanvas);
+    if (frames.length >= 6) break;
   }
 
   return frames;
@@ -1149,6 +1199,17 @@ function sliceSpriteSheet(img) {
     spriteBank.walk.length > 0 &&
     spriteBank.run.length > 0 &&
     spriteBank.punch.length > 0;
+
+  if (spriteBank.loaded) {
+    for (const hue of PLAYER_HUE_SLOTS) {
+      for (const animKey of ['walk', 'run', 'punch']) {
+        const list = spriteBank[animKey] || [];
+        for (let f = 0; f < Math.min(3, list.length); f++) {
+          getTintedSpriteFrame(animKey, f, hue);
+        }
+      }
+    }
+  }
   renderPodium(serverState);
 }
 
@@ -1573,7 +1634,6 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.restore();
 }
 
-// Stage 3: Clue banner dengan gambar diperbesar
 function drawCardClueBanner(state) {
   if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING' || isStageLoadingActive()) return;
 
@@ -1628,7 +1688,6 @@ function drawCardClueBanner(state) {
   ctx.restore();
 }
 
-// Stage 3: Gambar pada kartu diperbesar agar jelas terlihat
 function drawCardPanels(state) {
   if (!state || !state.panels) return;
   const bounds = getRound3CardBounds(state);
@@ -2128,6 +2187,8 @@ function connectSocket() {
       eliminatedBannerState.active = false;
       eliminatedBannerState.wasEliminated = false;
       eliminatedBigBanner.style.display = 'none';
+
+      preloadStageAssets(1);
 
       if (hudRoom) hudRoom.textContent = `${msg.roomCode}`;
       if (joinScreen) joinScreen.classList.add('hidden');
@@ -2751,7 +2812,6 @@ function drawArena() {
     const br = (serverState && serverState.bridge) || { xStart: 1740, xEnd: 2280, yMin: 275, yMax: 485 };
     const tt = (serverState && serverState.turntable) || { x: 3560, y: 380, radius: 255, angle: 0 };
 
-    // Bagian kiri lintasan (sebelum jembatan)
     ctx.fillStyle = '#C68228';
     roundRectPath(ctx, 60, world.trackMin + 16, br.xStart - 60, trackH, 20);
     ctx.fill();
@@ -2764,7 +2824,6 @@ function drawArena() {
     ctx.fill();
     ctx.stroke();
 
-    // Jembatan kecil (rintangan 3)
     const bridgeW = br.xEnd - br.xStart;
     const bridgeH = br.yMax - br.yMin;
     ctx.fillStyle = '#8D5524';
@@ -2779,7 +2838,6 @@ function drawArena() {
     ctx.fill();
     ctx.stroke();
 
-    // Papan kayu jembatan
     ctx.strokeStyle = '#1D2D44';
     ctx.lineWidth = 2.5;
     for (let px = br.xStart + 28; px < br.xEnd - 10; px += 28) {
@@ -2789,7 +2847,6 @@ function drawArena() {
       ctx.stroke();
     }
 
-    // Bagian kanan lintasan (tanjakan batu + lantai putar + finish)
     const rightStart = br.xEnd;
     const rightW = (world.width - 60) - rightStart;
     ctx.fillStyle = '#C68228';
@@ -2804,15 +2861,13 @@ function drawArena() {
     ctx.fill();
     ctx.stroke();
 
-    // Area tanjakan batu jatuh (rintangan 4)
     ctx.fillStyle = 'rgba(255, 159, 28, 0.22)';
     ctx.fillRect(2420, world.trackMin + 6, 700, trackH - 12);
     ctx.fillStyle = '#1D2D44';
     ctx.font = '900 13px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('TANJAKAN BATU JATUH', 2770, world.trackMin + 24);
+    ctx.fillText('TANJAKAN BATU JATUH (MENYEBAR)', 2770, world.trackMin + 24);
 
-    // Lantai berputar (rintangan 5)
     ctx.save();
     ctx.translate(tt.x, tt.y);
     ctx.rotate(tt.angle || 0);
@@ -2834,7 +2889,6 @@ function drawArena() {
     ctx.stroke();
     ctx.restore();
 
-    // Checkpoint setelah rintangan 2, 3, dan 4
     const cps = (serverState && serverState.checkpoints) || [
       { x: 1680, label: 'CP 1' },
       { x: 2360, label: 'CP 2' },
@@ -2866,7 +2920,6 @@ function drawArena() {
       ctx.restore();
     }
 
-    // Garis Start & Finish
     ctx.fillStyle = '#1982C4';
     ctx.fillRect(world.startPos + 30, world.trackMin + 4, 12, trackH - 8);
 
@@ -2920,7 +2973,6 @@ function drawArena() {
 
     drawCardPanels(serverState);
   } else if (activeMode === 4) {
-    // Stage 4: Arena lingkaran ber-platform (5 ring, setiap 5 detik jatuh 1 ring)
     const s4 = (serverState && serverState.stage4Arena) || {
       cx: 1100,
       cy: 380,
@@ -2972,7 +3024,6 @@ function drawObstaclesAndBalls(dt) {
   if (!serverState) return;
   applyWorldTransform();
 
-  // 1. Rintangan berputar
   for (const sw of serverState.sweepers || []) {
     const pos = toViewPos(sw.x, sw.y);
     ctx.save();
@@ -2987,7 +3038,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  // 2. Tembok menjepit
   for (const sq of serverState.squeezeWalls || []) {
     const halfGap = (sq.currentGap || 120) * 0.5;
     const topH = Math.max(20, (sq.cy - world.trackMin) - halfGap);
@@ -3009,7 +3059,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  // 4. Batu jatuh di tanjakan
   for (const bld of serverState.fallingBoulders || []) {
     ctx.save();
     ctx.translate(bld.x, bld.y);
@@ -3031,7 +3080,6 @@ function drawObstaclesAndBalls(dt) {
     ctx.restore();
   }
 
-  // 5. Tiang-tiang di atas lantai berputar
   const tt = serverState.turntable;
   if (tt && Array.isArray(tt.pillars)) {
     for (const pil of tt.pillars) {
