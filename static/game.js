@@ -43,6 +43,10 @@ const onlinePanel = document.getElementById('online-panel');
 const onlineCount = document.getElementById('online-count');
 const onlineList = document.getElementById('online-list');
 
+if (onlinePanel) {
+  onlinePanel.classList.add('hidden');
+}
+
 const spectatorBar = document.getElementById('spectator-bar');
 const spectatorLabel = document.getElementById('spectator-label');
 const specPrevBtn = document.getElementById('spec-prev');
@@ -637,7 +641,7 @@ function triggerStageLoadingIfNeeded(state) {
   if (!stageNum) return;
 
   const roundNum = state.roundNumber || 1;
-  const sessionKey = `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
+  const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
   if (stageLoadingState.shownSessions.has(sessionKey)) return;
 
   stageLoadingState.shownSessions.add(sessionKey);
@@ -956,6 +960,27 @@ let animClock = 0;
 
 setBgmTrack('menu');
 
+function canShowOnlinePanel(state = serverState) {
+  if (!myId) return false;
+  if (state && typeof state.showOnlineRoster === 'boolean') {
+    return state.showOnlineRoster;
+  }
+  return Boolean(isAdminMode || isObserverMode);
+}
+
+function syncOnlinePanelVisibility(state = serverState) {
+  if (!onlinePanel) return;
+  if (!canShowOnlinePanel(state)) {
+    onlinePanel.classList.add('hidden');
+    return;
+  }
+  if (canvas.width < 820 && state && state.modeIndex === 3 && state.phase === 'PLAYING') {
+    onlinePanel.classList.add('hidden');
+  } else {
+    onlinePanel.classList.remove('hidden');
+  }
+}
+
 const backToMenuBtn = document.createElement('button');
 backToMenuBtn.id = 'back-to-menu-btn';
 backToMenuBtn.type = 'button';
@@ -978,7 +1003,9 @@ backToMenuBtn.addEventListener('click', () => {
 function returnToMainMenu() {
   sendWs({ type: 'leave_to_menu' });
   myId = null;
+  isAdminMode = false;
   isObserverMode = false;
+  isHostMode = false;
   pendingJoinPayload = null;
   serverState = null;
   renderEntities = {};
@@ -995,7 +1022,7 @@ function returnToMainMenu() {
   sequenceHud.classList.add('hidden');
   spectatorBar.classList.add('hidden');
   hud.classList.add('hidden');
-  onlinePanel.classList.add('hidden');
+  if (onlinePanel) onlinePanel.classList.add('hidden');
   dashBarWrap.classList.add('hidden');
   mobileControls.classList.add('hidden');
   playerMarkerBadge.style.display = 'none';
@@ -1682,6 +1709,10 @@ function renderRoomList(roomsArr) {
 
 function renderOnlinePlayers(roster) {
   latestOnlineRoster = Array.isArray(roster) ? roster : [];
+  if (!canShowOnlinePanel()) {
+    if (onlinePanel) onlinePanel.classList.add('hidden');
+    return;
+  }
   if (!roster) return;
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
@@ -1740,7 +1771,7 @@ function connectSocket() {
       hudRoom.textContent = `${msg.roomCode}`;
       joinScreen.classList.add('hidden');
       hud.classList.remove('hidden');
-      onlinePanel.classList.remove('hidden');
+      syncOnlinePanelVisibility();
 
       if (isObserverMode) {
         dashBarWrap.classList.add('hidden');
@@ -1838,12 +1869,7 @@ function handleState(state) {
     : state.modeName;
   hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
 
-  if (canvas.width < 820 && state.modeIndex === 3 && state.phase === 'PLAYING') {
-    onlinePanel.classList.add('hidden');
-  } else if (myId) {
-    onlinePanel.classList.remove('hidden');
-  }
-
+  syncOnlinePanelVisibility(state);
   renderOnlinePlayers(state.onlinePlayers);
   renderLobby(state);
   renderSequenceHud(state);
