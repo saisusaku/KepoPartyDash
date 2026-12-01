@@ -152,6 +152,101 @@
   </div>
 
   <canvas id="game-canvas"></canvas>
+
+  <script>
+    (function () {
+      let wakeLockSentinel = null;
+      let keepaliveTimer = null;
+      let inSession = false;
+
+      async function requestScreenWakeLock() {
+        if (!inSession || document.visibilityState !== "visible") return;
+        if (!("wakeLock" in navigator)) return;
+        if (wakeLockSentinel && !wakeLockSentinel.released) return;
+
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request("screen");
+          wakeLockSentinel.addEventListener("release", () => {
+            wakeLockSentinel = null;
+          });
+        } catch (_) {
+          // Diabaikan jika browser/OS menolak atau mode hemat baterai aktif
+        }
+      }
+
+      function releaseScreenWakeLock() {
+        if (wakeLockSentinel && !wakeLockSentinel.released) {
+          wakeLockSentinel.release().catch(() => {});
+        }
+        wakeLockSentinel = null;
+      }
+
+      function sendKeepalivePing() {
+        if (!inSession) return;
+        const sock = window.ws;
+        if (sock && sock.readyState === WebSocket.OPEN) {
+          try {
+            sock.send(JSON.stringify({ type: "ping" }));
+          } catch (_) {}
+        }
+      }
+
+      function syncSessionState() {
+        const hudEl = document.getElementById("hud");
+        const lobbyEl = document.getElementById("lobby-overlay");
+        const active =
+          (hudEl && !hudEl.classList.contains("hidden")) ||
+          (lobbyEl && !lobbyEl.classList.contains("hidden"));
+
+        inSession = Boolean(active);
+        if (inSession) {
+          requestScreenWakeLock();
+        } else {
+          releaseScreenWakeLock();
+        }
+      }
+
+      const observer = new MutationObserver(syncSessionState);
+      document.addEventListener("DOMContentLoaded", () => {
+        syncSessionState();
+        ["hud", "lobby-overlay", "podium-overlay"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) {
+            observer.observe(el, { attributes: true, attributeFilter: ["class"] });
+          }
+        });
+      });
+
+      ["pointerdown", "touchstart", "keydown"].forEach((ev) => {
+        window.addEventListener(ev, () => {
+          syncSessionState();
+          if (inSession) {
+            requestScreenWakeLock();
+          }
+        }, { passive: true });
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          syncSessionState();
+          if (inSession) {
+            requestScreenWakeLock();
+            sendKeepalivePing();
+          }
+        } else {
+          releaseScreenWakeLock();
+        }
+      });
+
+      keepaliveTimer = setInterval(() => {
+        syncSessionState();
+        if (inSession) {
+          requestScreenWakeLock();
+          sendKeepalivePing();
+        }
+      }, 15000);
+    })();
+  </script>
   <script src="/static/game.js"></script>
 </body>
 </html>
