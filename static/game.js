@@ -405,7 +405,7 @@ function initSideTabsInMenu() {
   const tabBotBtn = document.createElement('button');
   tabBotBtn.type = 'button';
   tabBotBtn.id = 'tab-mode-bot';
-  tabBotBtn.textContent = '🤖 VS BOT';
+  tabBotBtn.textContent = '🤖 VS BOT (50)';
 
   const styleTabBtn = (btn, isActive) => {
     btn.style.cssText = `
@@ -446,9 +446,9 @@ function initSideTabsInMenu() {
   });
 
   botSection.innerHTML = `
-    <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT</div>
+    <div style="font:900 14px/1.2 'Segoe UI',sans-serif;color:#FFCA3A;margin-bottom:6px;">MODE LATIHAN VS BOT (50 PESERTA)</div>
     <div style="font:700 12px/1.4 'Segoe UI',sans-serif;color:#CBD5E1;margin-bottom:12px;">
-      Main langsung melawan bot tanpa antrean lobby online. Jika mode Admin aktif, nama otomatis Admin dan bukan player.
+      Main langsung melawan bot hingga 50 peserta. Jika mode Admin aktif, nama otomatis Admin dan bukan player.
     </div>
   `;
   if (playBotBtn) {
@@ -638,10 +638,10 @@ window.addEventListener('focus', () => {
 // ============================================================================
 function createStagePreviewDataUri(stageNum) {
   const palettes = {
-    1: { bg1: '#2ec4b6', bg2: '#1982c4', accent: '#ffca3a', label: 'STAGE 1 · OBSTACLE RACE' },
+    1: { bg1: '#2ec4b6', bg2: '#1982c4', accent: '#ffca3a', label: 'STAGE 1 · OBSTACLE COURSE + CHECKPOINT' },
     2: { bg1: '#1d3557', bg2: '#2b5876', accent: '#ff9f1c', label: 'STAGE 2 · BALL TOSS ARENA' },
     3: { bg1: '#3a0ca3', bg2: '#240046', accent: '#00f5d4', label: 'STAGE 3 · MEMORY CARD MATCH' },
-    4: { bg1: '#590d22', bg2: '#800f2f', accent: '#ff595e', label: 'STAGE 4 · SHRINKING ARENA' }
+    4: { bg1: '#590d22', bg2: '#800f2f', accent: '#ff595e', label: 'STAGE 4 · 5-RING CIRCULAR ARENA' }
   };
   const p = palettes[stageNum] || palettes[1];
   const svg = `
@@ -658,8 +658,8 @@ function createStagePreviewDataUri(stageNum) {
       <circle cx="145" cy="190" r="24" fill="${p.accent}" stroke="#1d2d44" stroke-width="5"/>
       <circle cx="240" cy="175" r="24" fill="#4cc9f0" stroke="#1d2d44" stroke-width="5"/>
       <rect x="340" y="135" width="18" height="110" rx="8" fill="#ff595e" stroke="#1d2d44" stroke-width="4"/>
-      <rect x="24" y="22" width="320" height="42" rx="10" fill="#1d2d44" stroke="${p.accent}" stroke-width="3"/>
-      <text x="40" y="50" fill="${p.accent}" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="20">${p.label}</text>
+      <rect x="24" y="22" width="380" height="42" rx="10" fill="#1d2d44" stroke="${p.accent}" stroke-width="3"/>
+      <text x="40" y="50" fill="${p.accent}" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="18">${p.label}</text>
     </svg>
   `.trim();
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
@@ -667,13 +667,13 @@ function createStagePreviewDataUri(stageNum) {
 
 const STAGE_GUIDES = {
   1: {
-    title: 'STAGE 1 · LINTASAN RINTANGAN (OBSTACLE RACE)',
+    title: 'STAGE 1 · LINTASAN 5 RINTANGAN & CHECKPOINT',
     screenshot: '/static/stage1.png',
     fallbackImg: createStagePreviewDataUri(1),
     controls: 'Gerak: WASD / Panah / Analog · Lompat: Spasi · Dash: Shift / E · Pukul: F / J',
     tips: [
-      'Hindari palang berputar dan dorongan lawan di sepanjang lintasan.',
-      'Gunakan Dash (Shift/E) dan Lompat (Spasi) untuk melewati rintangan lebih cepat.',
+      'Lewati 5 rintangan: palang berputar, tembok menjepit, jembatan kecil, tanjakan batu jatuh, dan lantai berputar tiang.',
+      'Checkpoint aktif otomatis setelah rintangan ke-2, ke-3, dan ke-4 agar tidak perlu ulang dari awal.',
       'Segera capai garis finish untuk mengamankan poin dan lolos ke ronde berikutnya.'
     ]
   },
@@ -689,25 +689,25 @@ const STAGE_GUIDES = {
     ]
   },
   3: {
-    title: 'STAGE 3 · COCOKKAN KARTU INGATAN (MEMORY CARD)',
+    title: 'STAGE 3 · COCOKKAN KARTU INGATAN (UKURAN BESAR)',
     screenshot: '/static/stage3.png',
     fallbackImg: createStagePreviewDataUri(3),
     controls: 'Gerak: WASD / Panah / Analog · Dash: Shift / E · Pukul: F / J',
     tips: [
-      'Perhatikan dan hafalkan posisi ikon kartu saat kartu masih terbuka.',
+      'Perhatikan dan hafalkan posisi gambar kartu berukuran besar saat terbuka.',
       'Setelah kartu tertutup, datangi lokasi ikon yang diminta pada banner atas.',
       'Temukan pasangan ikon yang tepat secepat mungkin sebelum waktu habis.'
     ]
   },
   4: {
-    title: 'STAGE 4 · ARENA MENYUSUT (SURVIVAL SHOWDOWN)',
+    title: 'STAGE 4 · ARENA LINGKARAN 5 PLATFORM MENYUSUT',
     screenshot: '/static/stage4.png',
     fallbackImg: createStagePreviewDataUri(4),
     controls: 'Gerak: WASD / Panah / Analog · Lompat: Spasi · Dash: Shift / E · Pukul: F / J',
     tips: [
-      'Zona aman akan terus menyusut—tetap berada di dalam area aman.',
-      'Gunakan pukul dan dash untuk mendorong lawan keluar zona atau menjatuhkannya.',
-      'Bertahanlah paling akhir untuk meraih poin tertinggi.'
+      'Arena berbentuk lingkaran ber-platform (5 ring) dan setiap 5 detik 1 platform/ring terluar jatuh.',
+      'Tetap berada di atas platform yang masih tersisa hingga menyusut ke bagian tengah.',
+      'Gunakan pukul dan dash untuk menjatuhkan lawan dari platform.'
     ]
   }
 };
@@ -1211,7 +1211,7 @@ let spectatorIndex = 0;
 let pendingJoinPayload = null;
 let ws = null;
 
-let world = { width: 2200, height: 760, startPos: 150, finishPos: 1980, trackMin: 115, trackMax: 645 };
+let world = { width: 4200, height: 760, startPos: 150, finishPos: 3960, trackMin: 115, trackMax: 645 };
 let serverState = null;
 let renderEntities = {};
 let renderBalls = [];
@@ -1356,7 +1356,7 @@ function isRound1Finished(ent) {
     ent.rank
   );
   if (isMode1 && markedFinished) return true;
-  if (isMode1 && typeof ent.x === 'number' && ent.x >= (world.finishPos || 1980) + 12 && ent.finished !== false) {
+  if (isMode1 && typeof ent.x === 'number' && ent.x >= (world.finishPos || 3960) + 12 && ent.finished !== false) {
     return Boolean(ent.finished || ent.hasFinished);
   }
   return false;
@@ -1399,7 +1399,7 @@ function toViewPos(wx, wy) {
 }
 
 function getViewBounds() {
-  return { w: world.width || 2200, h: world.height || 760 };
+  return { w: world.width || 4200, h: world.height || 760 };
 }
 
 function getBaseZoom() {
@@ -1461,7 +1461,7 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.translate(cx, cy);
   const s = size / 24;
   targetCtx.scale(s, s);
-  targetCtx.lineWidth = 2.2;
+  targetCtx.lineWidth = 2.4;
   targetCtx.strokeStyle = '#1D2D44';
 
   if (iconName === 'AWAN') {
@@ -1573,14 +1573,15 @@ function drawIconArt(targetCtx, iconName, cx, cy, size) {
   targetCtx.restore();
 }
 
+// Stage 3: Clue banner dengan gambar diperbesar
 function drawCardClueBanner(state) {
   if (!state || state.modeIndex !== 3 || state.phase !== 'PLAYING' || isStageLoadingActive()) return;
 
   const isCompact = canvas.width < 820;
   const tw = isCompact
-    ? Math.min(340, canvas.width - 28)
-    : Math.min(480, Math.max(300, canvas.width - 44));
-  const th = isCompact ? 62 : 76;
+    ? Math.min(360, canvas.width - 24)
+    : Math.min(540, Math.max(340, canvas.width - 44));
+  const th = isCompact ? 76 : 92;
   const tx = (canvas.width - tw) * 0.5;
   const ty = isCompact ? 104 : 58;
 
@@ -1599,34 +1600,35 @@ function drawCardClueBanner(state) {
   ctx.stroke();
 
   if (state.cardPhase === 'SEARCH_5S' && state.targetIcon) {
-    const iconSize = isCompact ? 30 : 38;
-    const iconX = tx + (isCompact ? 34 : 44);
-    const textX = tx + (isCompact ? 62 : 82);
+    const iconSize = isCompact ? 42 : 56;
+    const iconX = tx + (isCompact ? 38 : 50);
+    const textX = tx + (isCompact ? 72 : 96);
 
     drawIconArt(ctx, state.targetIcon, iconX, ty + th * 0.5, iconSize);
 
     ctx.fillStyle = '#FFCA3A';
-    ctx.font = isCompact ? '900 13.5px Segoe UI, sans-serif' : '900 17px Segoe UI, sans-serif';
+    ctx.font = isCompact ? '900 14.5px Segoe UI, sans-serif' : '900 19px Segoe UI, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`CARI: ${state.targetIcon} (2 LOKASI)`, textX, ty + (isCompact ? 26 : 30));
+    ctx.fillText(`CARI: ${state.targetIcon} (2 LOKASI)`, textX, ty + (isCompact ? 30 : 36));
 
     ctx.fillStyle = '#00F5D4';
-    ctx.font = isCompact ? '800 11.5px Segoe UI, sans-serif' : '800 13px Segoe UI, sans-serif';
-    ctx.fillText(`WAKTU MENCARI · SISA: ${Number(state.cardTimer || 0).toFixed(1)}s`, textX, ty + (isCompact ? 46 : 54));
+    ctx.font = isCompact ? '800 12px Segoe UI, sans-serif' : '800 14px Segoe UI, sans-serif';
+    ctx.fillText(`WAKTU MENCARI · SISA: ${Number(state.cardTimer || 0).toFixed(1)}s`, textX, ty + (isCompact ? 54 : 64));
   } else {
     ctx.fillStyle = '#FFCA3A';
-    ctx.font = isCompact ? '900 13.5px Segoe UI, sans-serif' : '900 16px Segoe UI, sans-serif';
+    ctx.font = isCompact ? '900 14px Segoe UI, sans-serif' : '900 17px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`HAFALKAN GAMBAR KARTU (${state.cardRound || 1}/${state.maxCardRounds || 5})`, tx + tw * 0.5, ty + (isCompact ? 26 : 30));
+    ctx.fillText(`HAFALKAN GAMBAR KARTU (${state.cardRound || 1}/${state.maxCardRounds || 5})`, tx + tw * 0.5, ty + (isCompact ? 30 : 35));
 
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = isCompact ? '800 11.5px Segoe UI, sans-serif' : '800 13px Segoe UI, sans-serif';
-    ctx.fillText(`KARTU TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + (isCompact ? 46 : 54));
+    ctx.font = isCompact ? '800 12px Segoe UI, sans-serif' : '800 14px Segoe UI, sans-serif';
+    ctx.fillText(`KARTU TERTUTUP DALAM ${Number(state.cardTimer || 0).toFixed(1)}s`, tx + tw * 0.5, ty + (isCompact ? 54 : 62));
   }
 
   ctx.restore();
 }
 
+// Stage 3: Gambar pada kartu diperbesar agar jelas terlihat
 function drawCardPanels(state) {
   if (!state || !state.panels) return;
   const bounds = getRound3CardBounds(state);
@@ -1665,19 +1667,19 @@ function drawCardPanels(state) {
       ctx.stroke();
 
       ctx.fillStyle = '#FFCA3A';
-      ctx.font = '900 26px Segoe UI, sans-serif';
+      ctx.font = '900 34px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('?', pn.x + pn.w * 0.5, pn.y + pn.h * 0.52);
+      ctx.fillText('?', pn.x + pn.w * 0.5, pn.y + pn.h * 0.54);
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-      ctx.font = '800 11px Segoe UI, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = '800 12px Segoe UI, sans-serif';
       ctx.fillText(`KARTU #${idx + 1}`, pn.x + pn.w * 0.5, pn.y + pn.h - 12);
     } else {
-      drawIconArt(ctx, pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h * 0.42, 34);
+      drawIconArt(ctx, pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h * 0.42, 56);
       ctx.fillStyle = '#1D2D44';
-      ctx.font = '900 13px Segoe UI, sans-serif';
+      ctx.font = '900 16px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h - 14);
+      ctx.fillText(pn.icon, pn.x + pn.w * 0.5, pn.y + pn.h - 13);
     }
   });
 }
@@ -2710,7 +2712,7 @@ function drawArena() {
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
   ctx.lineWidth = 3.5;
-  for (let gx = 40; gx < bounds.w; gx += 170) {
+  for (let gx = 40; gx < bounds.w; gx += 190) {
     for (let gy = 30; gy < bounds.h; gy += 150) {
       const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 12;
       ctx.beginPath();
@@ -2719,58 +2721,152 @@ function drawArena() {
     }
   }
 
-  const buoys = [
-    { x: 240, y: 52 }, { x: 880, y: 48 }, { x: 1480, y: 54 }, { x: 2020, y: 50 },
-    { x: 360, y: 708 }, { x: 1060, y: 708 }, { x: 1740, y: 708 }
-  ];
-  for (const b of buoys) {
-    const bp = toViewPos(b.x, b.y);
-    const bob = Math.sin(animClock * 3 + b.x) * 4;
+  for (let bx = 240; bx < bounds.w - 120; bx += 640) {
+    const bobTop = Math.sin(animClock * 3 + bx) * 4;
     ctx.fillStyle = '#FF595E';
     ctx.beginPath();
-    ctx.arc(bp.vx, bp.vy + bob, 12, 0, Math.PI * 2);
+    ctx.arc(bx, 52 + bobTop, 12, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(bp.vx, bp.vy + bob, 5, 0, Math.PI * 2);
+    ctx.arc(bx, 52 + bobTop, 5, 0, Math.PI * 2);
     ctx.fill();
+
+    const bobBot = Math.sin(animClock * 3 + bx + 1.5) * 4;
+    ctx.fillStyle = '#FF595E';
+    ctx.beginPath();
+    ctx.arc(bx + 120, 708 + bobBot, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
   }
 
   const trackH = world.trackMax - world.trackMin;
 
-  ctx.fillStyle = activeMode === 2 ? '#0F2537' : (activeMode === 3 ? '#1A0933' : (activeMode === 4 ? '#2B0912' : '#C68228'));
-  roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
-  ctx.fill();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = '#1D2D44';
-  ctx.stroke();
-
   if (activeMode === 1) {
+    const br = (serverState && serverState.bridge) || { xStart: 1740, xEnd: 2280, yMin: 275, yMax: 485 };
+    const tt = (serverState && serverState.turntable) || { x: 3560, y: 380, radius: 255, angle: 0 };
+
+    // Bagian kiri lintasan (sebelum jembatan)
+    ctx.fillStyle = '#C68228';
+    roundRectPath(ctx, 60, world.trackMin + 16, br.xStart - 60, trackH, 20);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
     ctx.fillStyle = '#FFF3B0';
-  } else if (activeMode === 2) {
-    ctx.fillStyle = '#2A9D8F';
-  } else if (activeMode === 3) {
-    ctx.fillStyle = '#241B4B';
-  } else {
-    ctx.fillStyle = '#FDE2E4';
-  }
-  roundRectPath(ctx, 60, world.trackMin, world.width - 120, trackH, 24);
-  ctx.fill();
-  ctx.strokeStyle = activeMode === 2 ? '#FFCA3A' : '#1D2D44';
-  ctx.stroke();
+    roundRectPath(ctx, 60, world.trackMin, br.xStart - 60, trackH, 20);
+    ctx.fill();
+    ctx.stroke();
 
-  if (activeMode === 1) {
-    ctx.fillStyle = 'rgba(224, 159, 62, 0.16)';
-    for (let x = 90; x < world.width - 110; x += 64) {
-      for (let y = world.trackMin + 16; y < world.trackMax - 20; y += 64) {
-        if (((x + y) / 64) % 2 === 0) {
-          ctx.fillRect(x, y, 58, 58);
-        }
-      }
+    // Jembatan kecil (rintangan 3)
+    const bridgeW = br.xEnd - br.xStart;
+    const bridgeH = br.yMax - br.yMin;
+    ctx.fillStyle = '#8D5524';
+    roundRectPath(ctx, br.xStart, br.yMin + 12, bridgeW, bridgeH, 12);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.fillStyle = '#E09F3E';
+    roundRectPath(ctx, br.xStart, br.yMin, bridgeW, bridgeH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Papan kayu jembatan
+    ctx.strokeStyle = '#1D2D44';
+    ctx.lineWidth = 2.5;
+    for (let px = br.xStart + 28; px < br.xEnd - 10; px += 28) {
+      ctx.beginPath();
+      ctx.moveTo(px, br.yMin + 2);
+      ctx.lineTo(px, br.yMax - 2);
+      ctx.stroke();
     }
+
+    // Bagian kanan lintasan (tanjakan batu + lantai putar + finish)
+    const rightStart = br.xEnd;
+    const rightW = (world.width - 60) - rightStart;
+    ctx.fillStyle = '#C68228';
+    roundRectPath(ctx, rightStart, world.trackMin + 16, rightW, trackH, 20);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFF3B0';
+    roundRectPath(ctx, rightStart, world.trackMin, rightW, trackH, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    // Area tanjakan batu jatuh (rintangan 4)
+    ctx.fillStyle = 'rgba(255, 159, 28, 0.22)';
+    ctx.fillRect(2420, world.trackMin + 6, 700, trackH - 12);
+    ctx.fillStyle = '#1D2D44';
+    ctx.font = '900 13px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('TANJAKAN BATU JATUH', 2770, world.trackMin + 24);
+
+    // Lantai berputar (rintangan 5)
+    ctx.save();
+    ctx.translate(tt.x, tt.y);
+    ctx.rotate(tt.angle || 0);
+    ctx.fillStyle = '#4CC9F0';
+    ctx.beginPath();
+    ctx.arc(0, 0, tt.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-tt.radius + 14, 0);
+    ctx.lineTo(tt.radius - 14, 0);
+    ctx.moveTo(0, -tt.radius + 14);
+    ctx.lineTo(0, tt.radius - 14);
+    ctx.stroke();
+    ctx.restore();
+
+    // Checkpoint setelah rintangan 2, 3, dan 4
+    const cps = (serverState && serverState.checkpoints) || [
+      { x: 1680, label: 'CP 1' },
+      { x: 2360, label: 'CP 2' },
+      { x: 3180, label: 'CP 3' }
+    ];
+    for (let i = 0; i < cps.length; i++) {
+      const cp = cps[i];
+      ctx.save();
+      ctx.strokeStyle = '#00BBF9';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.moveTo(cp.x, world.trackMin + 8);
+      ctx.lineTo(cp.x, world.trackMax - 8);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#1D2D44';
+      roundRectPath(ctx, cp.x - 36, world.trackMin - 28, 72, 22, 8);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#00F5D4';
+      ctx.stroke();
+
+      ctx.fillStyle = '#00F5D4';
+      ctx.font = '900 11px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`CHECKPOINT ${i + 1}`, cp.x, world.trackMin - 13);
+      ctx.restore();
+    }
+
+    // Garis Start & Finish
     ctx.fillStyle = '#1982C4';
     ctx.fillRect(world.startPos + 30, world.trackMin + 4, 12, trackH - 8);
 
@@ -2782,6 +2878,19 @@ function drawArena() {
       }
     }
   } else if (activeMode === 2) {
+    ctx.fillStyle = '#0F2537';
+    roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.fillStyle = '#2A9D8F';
+    roundRectPath(ctx, 60, world.trackMin, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#FFCA3A';
+    ctx.stroke();
+
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -2797,25 +2906,63 @@ function drawArena() {
       drawFancyBasket(serverState.basket);
     }
   } else if (activeMode === 3) {
+    ctx.fillStyle = '#1A0933';
+    roundRectPath(ctx, 60, world.trackMin + 16, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.fillStyle = '#241B4B';
+    roundRectPath(ctx, 60, world.trackMin, world.width - 120, trackH, 24);
+    ctx.fill();
+    ctx.stroke();
+
     drawCardPanels(serverState);
   } else if (activeMode === 4) {
-    const m = serverState ? (serverState.shrinkMargin || 0) : 0;
-    const lx = 260 + m;
-    const rx = 1940 - m;
-    const ty = 115 + m * 0.45;
-    const by = 645 - m * 0.45;
+    // Stage 4: Arena lingkaran ber-platform (5 ring, setiap 5 detik jatuh 1 ring)
+    const s4 = (serverState && serverState.stage4Arena) || {
+      cx: 1100,
+      cy: 380,
+      maxRadius: 340,
+      currentRadius: 340,
+      totalRings: 5,
+      activeRings: 5,
+      nextCollapseIn: 5.0
+    };
 
-    ctx.fillStyle = 'rgba(255, 89, 94, 0.25)';
-    ctx.fillRect(60, world.trackMin, world.width - 120, trackH);
+    const totalRings = s4.totalRings || 5;
+    const activeRings = Math.max(1, Math.min(totalRings, s4.activeRings || totalRings));
+    const stepR = s4.maxRadius / totalRings;
+    const ringColors = ['#FF595E', '#FF924C', '#FFCA3A', '#8AC926', '#4CC9F0'];
 
-    if (lx < rx && ty < by) {
-      ctx.fillStyle = '#FFF3B0';
-      roundRectPath(ctx, lx, ty, rx - lx, by - ty, 18);
+    for (let rIdx = activeRings; rIdx >= 1; rIdx--) {
+      const rad = stepR * rIdx;
+      const isOutermostActive = (rIdx === activeRings) && activeRings > 1;
+      const pulse = isOutermostActive ? Math.sin(animClock * 12) * 3 : 0;
+
+      ctx.save();
+      ctx.fillStyle = ringColors[(rIdx - 1) % ringColors.length];
+      ctx.beginPath();
+      ctx.arc(s4.cx, s4.cy, Math.max(20, rad + pulse), 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#FF595E';
-      ctx.lineWidth = 5;
+
+      ctx.lineWidth = isOutermostActive ? 5 : 3.5;
+      ctx.strokeStyle = isOutermostActive ? '#FFFFFF' : '#1D2D44';
       ctx.stroke();
+      ctx.restore();
     }
+
+    ctx.save();
+    ctx.fillStyle = '#1D2D44';
+    ctx.font = '900 13px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `PLATFORM AKTIF: ${activeRings}/${totalRings} RING · JATUH DALAM ${Number(s4.nextCollapseIn || 0).toFixed(1)}s`,
+      s4.cx,
+      s4.cy - s4.maxRadius - 18
+    );
+    ctx.restore();
   }
 
   ctx.restore();
@@ -2825,6 +2972,7 @@ function drawObstaclesAndBalls(dt) {
   if (!serverState) return;
   applyWorldTransform();
 
+  // 1. Rintangan berputar
   for (const sw of serverState.sweepers || []) {
     const pos = toViewPos(sw.x, sw.y);
     ctx.save();
@@ -2837,6 +2985,71 @@ function drawObstaclesAndBalls(dt) {
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
     ctx.restore();
+  }
+
+  // 2. Tembok menjepit
+  for (const sq of serverState.squeezeWalls || []) {
+    const halfGap = (sq.currentGap || 120) * 0.5;
+    const topH = Math.max(20, (sq.cy - world.trackMin) - halfGap);
+    const botTop = sq.cy + halfGap;
+    const botH = Math.max(20, (world.trackMax - botTop));
+
+    ctx.save();
+    ctx.fillStyle = '#FF595E';
+    ctx.strokeStyle = '#1D2D44';
+    ctx.lineWidth = 3.5;
+
+    roundRectPath(ctx, sq.cx - sq.width * 0.5, world.trackMin + 4, sq.width, topH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    roundRectPath(ctx, sq.cx - sq.width * 0.5, botTop, sq.width, botH - 4, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. Batu jatuh di tanjakan
+  for (const bld of serverState.fallingBoulders || []) {
+    ctx.save();
+    ctx.translate(bld.x, bld.y);
+    ctx.rotate(bld.angle || 0);
+    ctx.fillStyle = '#6C757D';
+    ctx.beginPath();
+    ctx.arc(0, 0, bld.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#1D2D44';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ADB5BD';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-bld.r * 0.55, -bld.r * 0.25);
+    ctx.lineTo(bld.r * 0.45, bld.r * 0.35);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 5. Tiang-tiang di atas lantai berputar
+  const tt = serverState.turntable;
+  if (tt && Array.isArray(tt.pillars)) {
+    for (const pil of tt.pillars) {
+      ctx.save();
+      ctx.fillStyle = '#7209B7';
+      ctx.beginPath();
+      ctx.arc(pil.x, pil.y, pil.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFCA3A';
+      ctx.beginPath();
+      ctx.arc(pil.x - pil.r * 0.25, pil.y - pil.r * 0.25, pil.r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   for (const b of renderBalls) {
