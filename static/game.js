@@ -126,9 +126,9 @@ function applyMobaControllerLayout() {
 
   mobileControls.style.cssText = `
     position: fixed;
-    bottom: calc(env(safe-area-inset-top, 0px) + 64px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
     right: calc(env(safe-area-inset-right, 0px) + 16px);
-    bottom: auto;
+    top: auto;
     left: auto;
     width: 158px;
     height: 146px;
@@ -1290,7 +1290,7 @@ let serverState = null;
 let renderEntities = {};
 let renderBalls = [];
 let particles = [];
-let camera = { x: 0, y: 0, zoom: 1, shake: 0 };
+let camera = { x: 0, y: 0, zoom: 1.1, shake: 0 };
 let animClock = 0;
 
 setBgmTrack('menu');
@@ -1477,18 +1477,14 @@ function getViewBounds() {
 }
 
 function getBaseZoom() {
-  const bounds = getViewBounds();
   const isMobileScreen = ('ontouchstart' in window) || canvas.width <= 960;
   if (!isMobileScreen) {
-    return 1.0;
+    return 1.2;
   }
-
-  const heightFit = canvas.height / bounds.h;
-  const widthComfort = canvas.width / 1180;
   if (canvas.height >= canvas.width) {
-    return Math.max(0.46, Math.min(0.75, Math.min(heightFit * 0.88, widthComfort * 1.15)));
+    return Math.max(0.88, Math.min(1.18, canvas.width / 420));
   }
-  return Math.max(0.52, Math.min(1.0, heightFit));
+  return Math.max(0.95, Math.min(1.25, canvas.height / 540));
 }
 
 function isPlayerMe(ent) {
@@ -3443,7 +3439,7 @@ function loop(now) {
     camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8);
     camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8);
   } else {
-    camera.zoom += (baseZoom - camera.zoom) * Math.min(1, dt * 8);
+    camera.zoom += (baseZoom - camera.zoom) * Math.min(1, dt * 10);
     const activeZoom = camera.zoom || baseZoom;
     const viewW = canvas.width / activeZoom;
     const viewH = canvas.height / activeZoom;
@@ -3471,10 +3467,10 @@ function loop(now) {
       }
 
       const fPos = toViewPos(focusEnt.rx ?? focusEnt.x, focusEnt.ry ?? focusEnt.y);
-      const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
+      const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.45)) : -(viewW - bounds.w) * 0.5;
       const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, fPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
-      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
-      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
+      camera.x += (targetCamX - camera.x) * Math.min(1, dt * 10);
+      camera.y += (targetCamY - camera.y) * Math.min(1, dt * 10);
     } else {
       if (spectatorBar) spectatorBar.classList.add('hidden');
       const followEnt = (me && !me.eliminated && !isRound1Finished(me))
@@ -3482,10 +3478,10 @@ function loop(now) {
         : (holdingEliminatedBanner && me ? me : specTargets[0]);
       if (followEnt) {
         const mPos = toViewPos(followEnt.rx ?? followEnt.x, followEnt.ry ?? followEnt.y);
-        const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
+        const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.45)) : -(viewW - bounds.w) * 0.5;
         const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, mPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
-        camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
-        camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
+        camera.x += (targetCamX - camera.x) * Math.min(1, dt * 10);
+        camera.y += (targetCamY - camera.y) * Math.min(1, dt * 10);
       }
     }
   }
