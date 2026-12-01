@@ -908,7 +908,11 @@ def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
         if len(alive) == 1:
             alive[0]["score"] += 1000
 
-    ordered = sorted(participants, key=lambda e: (-e["score"], e["eliminated"], e["isBot"]))
+    # Urutkan dari poin tertinggi ke terendah; yang bertahan sampai akhir diutamakan bila poin sama
+    ordered = sorted(
+        participants,
+        key=lambda e: (-e["score"], bool(e.get("eliminated", False)), e.get("isBot", False)),
+    )
     r.standings = [
         {
             "rank": idx + 1,
@@ -918,14 +922,16 @@ def enter_podium(r: GameRoom, all_entities: List[dict]) -> None:
             "color": e["color"],
             "accent": e["accent"],
             "isBot": e["isBot"],
-            "eliminated": e["eliminated"],
+            "eliminated": bool(e.get("eliminated", False)),
+            "survivedToEnd": not bool(e.get("eliminated", False)),
         }
         for idx, e in enumerate(ordered)
     ]
     r.winner_name = ordered[0]["name"] if ordered else "-"
     r.phase = "PODIUM"
-    r.stay_on_podium = (r.mode_index == 4)
-    r.timer = 7.0
+    # Ronde 4 adalah ronde terakhir: selalu berhenti di podium dan menunggu kembali ke menu utama
+    r.stay_on_podium = (r.mode_index == 4 or r.round_number >= 4)
+    r.timer = 0.0 if r.stay_on_podium else 7.0
 
 
 async def broadcast_room(r: GameRoom, base_payload: dict) -> None:
@@ -1088,12 +1094,15 @@ async def room_loop(r: GameRoom) -> None:
                     enter_podium(r, all_entities)
 
             elif r.phase == "PODIUM":
-                if not r.stay_on_podium:
+                if not r.stay_on_podium and r.mode_index < 4 and r.round_number < 4:
                     r.timer -= DT
                     if r.timer <= 0.0:
                         r.round_number += 1
                         r.mode_index = ((r.round_number - 1) % 4) + 1
                         r.reset_round(carry_scores=True)
+                else:
+                    r.stay_on_podium = True
+                    r.timer = 0.0
 
         human_list = list(r.players.values())
         active_humans = r.get_active_human_players()
@@ -1165,7 +1174,7 @@ async def room_loop(r: GameRoom) -> None:
             "roundNumber": r.round_number,
             "winnerName": r.winner_name,
             "standings": r.standings,
-            "stayOnPodium": r.stay_on_podium,
+            "stayOnPodium": bool(r.stay_on_podium or r.mode_index == 4 or r.round_number >= 4),
             "sweepers": r.sweepers,
             "balls": r.balls,
             "basket": r.basket,
