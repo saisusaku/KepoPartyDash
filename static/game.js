@@ -58,7 +58,6 @@ const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
 const punchBtnEl = document.getElementById('btn-punch');
 
-// Selalu sembunyikan meteran dash/pukul dan tombol pukul
 if (dashBarWrap) {
   dashBarWrap.classList.add('hidden');
   dashBarWrap.style.display = 'none';
@@ -73,7 +72,7 @@ const MIN_ONLINE_PLAYERS_CLIENT = 2;
 // ============================================================================
 // SIDE TAB MENU (ONLINE VS BOT), ADMIN OTOMATIS & VALIDASI NAMA UNIK ONLINE
 // ============================================================================
-let activeMenuTab = 'online'; // 'online' | 'bot'
+let activeMenuTab = 'online';
 let latestRoomsList = [];
 let latestOnlineRoster = [];
 let savedPlayerNameDraft = '';
@@ -443,6 +442,10 @@ document.addEventListener('visibilitychange', () => {
   if (isAppInBackground()) {
     stopBgmForAway();
   } else {
+    if (serverState && serverState.phase !== 'STAGE_LOADING') {
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
+    }
     syncBgmWithGameState();
   }
 });
@@ -714,9 +717,19 @@ function triggerStageLoadingIfNeeded(state) {
   const stageNum = getStageNumberFromState(state);
   if (!stageNum) return;
 
-  const roundNum = state.roundNumber || 1;
+  const roundNum = state.roundNumber || stageNum;
   const sessionKey = state.loadingSessionKey || `${state.roomCode || 'ROOM'}_r${roundNum}_stage${stageNum}`;
   if (stageLoadingState.shownSessions.has(sessionKey)) return;
+
+  // Jika sedang away dan fase server sudah PLAYING, tandai sesi ini selesai tanpa menampilkan ulang overlay stage 1
+  if (isAppInBackground() && state.phase === 'PLAYING') {
+    stageLoadingState.shownSessions.add(sessionKey);
+    stageLoadingState.active = false;
+    stageLoadingState.doneSent = true;
+    stageLoadingOverlay.style.display = 'none';
+    sendWs({ type: 'loading_done', sessionKey });
+    return;
+  }
 
   stageLoadingState.shownSessions.add(sessionKey);
   stageLoadingState.active = true;
@@ -756,25 +769,34 @@ function triggerStageLoadingIfNeeded(state) {
 
 function updateStageLoadingAndEliminated(dt, meEnt) {
   if (stageLoadingState.active) {
-    const rem = Math.max(0, (stageLoadingState.endAt - performance.now()) / 1000);
-    stageLoadingState.remaining = rem;
-    const pct = Math.max(0, Math.min(100, (rem / STAGE_LOADING_DURATION_SEC) * 100));
-
-    document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
-    document.getElementById('stage-loading-bar').style.width = `${pct}%`;
-    centerBanner.classList.add('hidden');
-    eliminatedBigBanner.style.display = 'none';
-    setBgmTrack('menu');
-
-    if (rem <= 0 && !stageLoadingState.doneSent) {
-      stageLoadingState.doneSent = true;
-      sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
-    }
-
-    if (serverState && ['PLAYING', 'COUNTDOWN', 'PODIUM'].includes(serverState.phase) && rem <= 0) {
+    if (serverState && serverState.phase === 'PLAYING' && isAppInBackground()) {
       stageLoadingState.active = false;
       stageLoadingOverlay.style.display = 'none';
-      syncBgmWithGameState();
+      if (!stageLoadingState.doneSent) {
+        stageLoadingState.doneSent = true;
+        sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
+      }
+    } else {
+      const rem = Math.max(0, (stageLoadingState.endAt - performance.now()) / 1000);
+      stageLoadingState.remaining = rem;
+      const pct = Math.max(0, Math.min(100, (rem / STAGE_LOADING_DURATION_SEC) * 100));
+
+      document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
+      document.getElementById('stage-loading-bar').style.width = `${pct}%`;
+      centerBanner.classList.add('hidden');
+      eliminatedBigBanner.style.display = 'none';
+      setBgmTrack('menu');
+
+      if (rem <= 0 && !stageLoadingState.doneSent) {
+        stageLoadingState.doneSent = true;
+        sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
+      }
+
+      if (serverState && ['PLAYING', 'COUNTDOWN', 'PODIUM'].includes(serverState.phase) && rem <= 0) {
+        stageLoadingState.active = false;
+        stageLoadingOverlay.style.display = 'none';
+        syncBgmWithGameState();
+      }
     }
   } else {
     stageLoadingOverlay.style.display = 'none';
