@@ -56,6 +56,17 @@ const dashBarWrap = document.getElementById('dash-bar-wrap');
 const dashFill = document.getElementById('dash-fill');
 const centerBanner = document.getElementById('center-banner');
 const mobileControls = document.getElementById('mobile-controls');
+const punchBtnEl = document.getElementById('btn-punch');
+
+// Selalu sembunyikan meteran dash/pukul dan tombol pukul
+if (dashBarWrap) {
+  dashBarWrap.classList.add('hidden');
+  dashBarWrap.style.display = 'none';
+}
+if (punchBtnEl) {
+  punchBtnEl.classList.add('hidden');
+  punchBtnEl.style.display = 'none';
+}
 
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
 
@@ -952,6 +963,7 @@ function sliceSpriteSheet(img) {
     spriteBank.walk.length > 0 &&
     spriteBank.run.length > 0 &&
     spriteBank.punch.length > 0;
+  renderPodium(serverState);
 }
 
 const spriteSheetImg = new Image();
@@ -1050,7 +1062,8 @@ backToMenuBtn.type = 'button';
 backToMenuBtn.textContent = 'KEMBALI KE MENU UTAMA';
 backToMenuBtn.style.cssText = `
   margin-top: 14px;
-  padding: 11px 22px;
+  width: 100%;
+  padding: 12px 22px;
   border-radius: 12px;
   border: 3px solid #1D2D44;
   background: #FFCA3A;
@@ -1086,7 +1099,10 @@ function returnToMainMenu() {
   spectatorBar.classList.add('hidden');
   hud.classList.add('hidden');
   if (onlinePanel) onlinePanel.classList.add('hidden');
-  dashBarWrap.classList.add('hidden');
+  if (dashBarWrap) {
+    dashBarWrap.classList.add('hidden');
+    dashBarWrap.style.display = 'none';
+  }
   mobileControls.classList.add('hidden');
   playerMarkerBadge.style.display = 'none';
   joinScreen.classList.remove('hidden');
@@ -1599,45 +1615,87 @@ function renderSequenceHud(state) {
   sequenceHud.classList.add('hidden');
 }
 
+function getWinnerAvatarHtml(winnerItem) {
+  if (!winnerItem) {
+    return `<div style="width:96px;height:96px;border-radius:50%;background:#FFCA3A;border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:900;color:#1D2D44;">1</div>`;
+  }
+  const hue = getHueShiftForEntity(winnerItem);
+  const frame = getTintedSpriteFrame('walk', 0, hue);
+  if (frame) {
+    return `<img src="${frame.toDataURL()}" alt="${winnerItem.name}" style="width:112px;height:112px;object-fit:contain;filter:drop-shadow(0 6px 0 rgba(29,45,68,0.35));" />`;
+  }
+  const bg = winnerItem.color || '#FF595E';
+  return `<div style="width:104px;height:104px;border-radius:50%;background:${bg};border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;color:#FFFFFF;">${(winnerItem.name || 'W')[0].toUpperCase()}</div>`;
+}
+
 function renderPodium(state) {
-  if (state.phase !== 'PODIUM') {
+  if (!state || state.phase !== 'PODIUM') {
     podiumOverlay.classList.add('hidden');
     return;
   }
   podiumOverlay.classList.remove('hidden');
-  const list = state.standings || [];
 
-  const first = list[0] || { name: '-', score: 0 };
-  const second = list[1] || { name: '-', score: 0 };
-  const third = list[2] || { name: '-', score: 0 };
+  const isFinalMatchEnd = Boolean(state.stayOnPodium || Number(state.modeIndex) === 4 || Number(state.roundNumber) >= 4);
+  const list = [...(state.standings || [])].sort((a, b) => {
+    const scoreDiff = (b.score || 0) - (a.score || 0);
+    if (scoreDiff !== 0) return scoreDiff;
+    const aElim = Boolean(a.eliminated);
+    const bElim = Boolean(b.eliminated);
+    if (aElim !== bElim) return aElim ? 1 : -1;
+    return (a.rank || 999) - (b.rank || 999);
+  });
+
+  const winner = list[0] || { name: '-', score: 0, eliminated: false };
+  const second = list[1] || null;
+  const third = list[2] || null;
+
+  podiumStage.style.height = 'auto';
+  podiumStage.style.alignItems = 'center';
+  podiumStage.style.flexDirection = 'column';
+  podiumStage.style.gap = '10px';
+
+  const runnerUpHtml = (second || third)
+    ? `<div style="display:flex;gap:10px;width:100%;justify-content:center;flex-wrap:wrap;">
+        ${second ? `<div style="flex:1;min-width:120px;background:#E2E8F0;border:3px solid #1D2D44;border-radius:12px;padding:6px 10px;font-weight:900;color:#1D2D44;font-size:12px;">#2 ${second.name} · ${second.score} POIN</div>` : ''}
+        ${third ? `<div style="flex:1;min-width:120px;background:#F4A261;border:3px solid #1D2D44;border-radius:12px;padding:6px 10px;font-weight:900;color:#1D2D44;font-size:12px;">#3 ${third.name} · ${third.score} POIN</div>` : ''}
+      </div>`
+    : '';
 
   podiumStage.innerHTML = `
-    <div class="podium-col podium-2">
-      <div class="podium-name">JUARA 2: ${second.name}</div>
-      <div class="podium-pts">${second.score} pts</div>
+    <div style="width:100%;background:linear-gradient(180deg,#FFF3B0,#FFCA3A);border:3px solid #1D2D44;border-radius:16px;padding:14px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;box-shadow:0 5px 0 #1D2D44;">
+      <div style="background:#FF595E;color:#FFFFFF;border:2px solid #1D2D44;border-radius:999px;padding:3px 12px;font-size:11px;font-weight:900;">JUARA UTAMA</div>
+      ${getWinnerAvatarHtml(winner)}
+      <div style="font-size:18px;font-weight:900;color:#1D2D44;">${winner.name}</div>
+      <div style="font-size:14px;font-weight:900;color:#1D2D44;">${winner.score} POIN${!winner.eliminated ? ' · BERTAHAN SAMPAI AKHIR' : ''}</div>
     </div>
-    <div class="podium-col podium-1">
-      <div class="podium-name">JUARA 1: ${first.name}</div>
-      <div class="podium-pts">${first.score} pts</div>
-    </div>
-    <div class="podium-col podium-3">
-      <div class="podium-name">JUARA 3: ${third.name}</div>
-      <div class="podium-pts">${third.score} pts</div>
-    </div>
+    ${runnerUpHtml}
   `;
 
+  const titleEl = podiumOverlay.querySelector('.standings-title');
+  if (titleEl) {
+    titleEl.textContent = 'URUTAN PEMENANG & POIN (TERTINGGI KE TERENDAH)';
+  }
+
   standingsList.innerHTML = list
-    .map(item => `
-      <div class="stand-row">
-        <span>#${item.rank} · ${item.name} ${item.eliminated ? '(TERELIMINASI)' : ''}</span>
-        <span>${item.score} POIN</span>
-      </div>
-    `)
+    .map((item, idx) => {
+      const survived = !item.eliminated;
+      const statusText = survived ? 'BERTAHAN SAMPAI AKHIR' : 'TERELIMINASI';
+      const badgeBg = survived ? '#8AC926' : '#E2E8F0';
+      const badgeColor = survived ? '#FFFFFF' : '#1D2D44';
+      return `
+        <div class="stand-row" style="gap:8px;">
+          <span style="min-width:28px;font-weight:900;">#${idx + 1}</span>
+          <span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.name}</span>
+          <span style="background:${badgeBg};color:${badgeColor};border:2px solid #1D2D44;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;white-space:nowrap;">${statusText}</span>
+          <span style="font-weight:900;white-space:nowrap;">${item.score} POIN</span>
+        </div>
+      `;
+    })
     .join('');
 
-  if (state.stayOnPodium && !standingsList.parentElement.contains(backToMenuBtn)) {
+  if (isFinalMatchEnd && !standingsList.parentElement.contains(backToMenuBtn)) {
     standingsList.parentElement.appendChild(backToMenuBtn);
-  } else if (!state.stayOnPodium && standingsList.parentElement.contains(backToMenuBtn)) {
+  } else if (!isFinalMatchEnd && standingsList.parentElement.contains(backToMenuBtn)) {
     backToMenuBtn.remove();
   }
 }
@@ -1875,11 +1933,14 @@ function connectSocket() {
       hud.classList.remove('hidden');
       syncOnlinePanelVisibility();
 
-      if (isObserverMode || isAdminMode) {
+      if (dashBarWrap) {
         dashBarWrap.classList.add('hidden');
+        dashBarWrap.style.display = 'none';
+      }
+
+      if (isObserverMode || isAdminMode) {
         mobileControls.classList.add('hidden');
       } else {
-        dashBarWrap.classList.remove('hidden');
         mobileControls.classList.remove('hidden');
       }
 
@@ -2077,8 +2138,6 @@ function handleState(state) {
 
     if (isPlayerMe(ent)) {
       hudScore.textContent = ent.score;
-      const pct = Math.max(0, Math.min(100, ((1.6 - ent.dashCooldown) / 1.6) * 100));
-      dashFill.style.width = `${pct}%`;
       if (isRound1Finished(ent)) {
         clearAllInputs();
       }
@@ -2158,17 +2217,11 @@ window.addEventListener('keyup', (e) => {
   if (changed) sendInput();
 });
 
-document.getElementById('btn-punch').addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
-  input.punch = true;
-  sendInput();
-  triggerPunchVisual();
-});
-document.getElementById('btn-punch').addEventListener('touchend', () => {
-  input.punch = false; sendInput();
-});
+if (punchBtnEl) {
+  punchBtnEl.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+  });
+}
 
 document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
   e.preventDefault();
