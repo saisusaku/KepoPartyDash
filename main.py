@@ -345,15 +345,20 @@ class GameRoom:
                 eliminate_entity(self, ent, None)
 
     def spawn_slope_boulder(self) -> None:
-        lane_y = random.uniform(STAGE1_BRIDGE["yMin"] + 16.0, STAGE1_BRIDGE["yMax"] - 16.0)
+        y_top = WORLD["trackMin"] + 34.0
+        y_bot = WORLD["trackMax"] - 34.0
+        lane_y = random.uniform(y_top, y_bot)
+        spread_vy = random.uniform(-165.0, 165.0)
+        speed_x = random.uniform(-340.0, -170.0)
         self.falling_boulders.append({
             "id": f"boulder_{random.randint(1000, 9999)}",
-            "x": STAGE1_SLOPE["xEnd"] - 20.0,
+            "x": STAGE1_SLOPE["xEnd"] - random.uniform(10.0, 90.0),
             "y": lane_y,
-            "vx": random.uniform(-290.0, -210.0),
-            "vy": random.uniform(-35.0, 35.0),
-            "r": 24.0,
-            "angle": 0.0,
+            "vx": speed_x,
+            "vy": spread_vy,
+            "r": random.uniform(19.0, 26.0),
+            "angle": random.uniform(0.0, math.tau),
+            "spinSpeed": random.uniform(-8.5, 8.5),
         })
 
     def setup_round_arena(self, total_participants: int) -> None:
@@ -407,22 +412,30 @@ class GameRoom:
                 },
             ]
 
-            # 4. Tanjakan dengan batu jatuh (diisi awal beberapa batu)
-            for _ in range(3):
+            # 4. Tanjakan dengan batu jatuh (menyebar di lebar lintasan)
+            for _ in range(7):
                 self.spawn_slope_boulder()
 
-            # 5. Lantai berputar dengan rintangan tiang-tiang
-            for i in range(6):
-                ang = (2.0 * math.pi * i) / 6.0
-                dist_from_center = 135.0 if i % 2 == 0 else 72.0
-                self.turntable_pillars.append({
-                    "id": f"pillar_{i}",
-                    "baseAngle": ang,
-                    "dist": dist_from_center,
-                    "r": 22.0,
-                    "x": STAGE1_TURNTABLE["x"] + math.cos(ang) * dist_from_center,
-                    "y": STAGE1_TURNTABLE["y"] + math.sin(ang) * dist_from_center,
-                })
+            # 5. Lantai berputar dengan rintangan tiang-tiang (lebih banyak & menyebar)
+            pillar_rings = [
+                (58.0, 3, 0.0),
+                (118.0, 5, 0.4),
+                (178.0, 7, 0.9),
+                (224.0, 8, 1.3),
+            ]
+            p_idx = 0
+            for ring_dist, count_in_ring, phase_offset in pillar_rings:
+                for k in range(count_in_ring):
+                    ang = phase_offset + (2.0 * math.pi * k) / count_in_ring
+                    self.turntable_pillars.append({
+                        "id": f"pillar_{p_idx}",
+                        "baseAngle": ang,
+                        "dist": ring_dist,
+                        "r": 18.0 if ring_dist > 160 else 21.0,
+                        "x": STAGE1_TURNTABLE["x"] + math.cos(ang) * ring_dist,
+                        "y": STAGE1_TURNTABLE["y"] + math.sin(ang) * ring_dist,
+                    })
+                    p_idx += 1
 
         elif self.mode_index == 2:
             ball_count = max(4, min(14, total_participants // 2))
@@ -769,7 +782,6 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
     tx, ty = WORLD["finishPos"] + 30.0, 380.0 + math.sin(time.monotonic() * 2.0 + bot["aiSeed"]) * 90.0
 
     if r.mode_index == 1:
-        # Di jembatan kecil, jaga posisi y di tengah jembatan
         if STAGE1_BRIDGE["xStart"] - 40.0 <= bot["x"] <= STAGE1_BRIDGE["xEnd"] + 40.0:
             ty = 380.0 + math.sin(time.monotonic() * 2.2 + bot["aiSeed"]) * 45.0
         for sw in r.sweepers:
@@ -942,7 +954,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         inp["dash"] = False
         inp["punch"] = False
 
-    # Efek lantai berputar pada rintangan 5 Stage 1
     turntable_vx = 0.0
     turntable_vy = 0.0
     if r.mode_index == 1 and r.phase == "PLAYING" and ent["z"] <= 14.0:
@@ -1021,7 +1032,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                     ent["slipTimer"] = 0.55
                     r.emit_fx("hit", ent["x"], bot_edge, "#FF595E")
 
-        # 3. Jembatan kecil (jatuh ke checkpoint jika meleset di luar lebar jembatan saat z == 0)
+        # 3. Jembatan kecil
         if STAGE1_BRIDGE["xStart"] <= ent["x"] <= STAGE1_BRIDGE["xEnd"] and ent["z"] == 0.0:
             if ent["y"] < STAGE1_BRIDGE["yMin"] or ent["y"] > STAGE1_BRIDGE["yMax"]:
                 respawn_to_checkpoint(r, ent)
@@ -1081,7 +1092,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 b["vx"] = 0.0
                 b["vy"] = 0.0
 
-    # Stage 4: Arena lingkaran ber-platform (5 ring, setiap 5 detik jatuh 1 ring)
     if r.mode_index == 4 and r.phase == "PLAYING":
         cur_rad = get_stage4_current_radius(r)
         dist_from_center = math.hypot(ent["x"] - STAGE4_ARENA["cx"], ent["y"] - STAGE4_ARENA["cy"])
@@ -1225,23 +1235,27 @@ async def room_loop(r: GameRoom) -> None:
                         sq["currentGap"] = round(56.0 + osc * (sq["baseGap"] - 56.0), 1)
 
                     r.boulder_spawn_timer += DT
-                    if r.boulder_spawn_timer >= 1.15 and len(r.falling_boulders) < 9:
+                    if r.boulder_spawn_timer >= 0.65 and len(r.falling_boulders) < 18:
                         r.boulder_spawn_timer = 0.0
                         r.spawn_slope_boulder()
 
+                    y_min_b = WORLD["trackMin"] + 24.0
+                    y_max_b = WORLD["trackMax"] - 24.0
                     for bld in r.falling_boulders:
                         bld["x"] += bld["vx"] * DT
                         bld["y"] += bld["vy"] * DT
-                        bld["angle"] -= 6.5 * DT
-                        if bld["y"] < STAGE1_BRIDGE["yMin"] + bld["r"]:
-                            bld["y"] = STAGE1_BRIDGE["yMin"] + bld["r"]
-                            bld["vy"] = abs(bld["vy"])
-                        elif bld["y"] > STAGE1_BRIDGE["yMax"] - bld["r"]:
-                            bld["y"] = STAGE1_BRIDGE["yMax"] - bld["r"]
-                            bld["vy"] = -abs(bld["vy"])
-                        if bld["x"] < STAGE1_SLOPE["xStart"] - 30.0:
-                            bld["x"] = STAGE1_SLOPE["xEnd"] - 15.0
-                            bld["y"] = random.uniform(STAGE1_BRIDGE["yMin"] + 20.0, STAGE1_BRIDGE["yMax"] - 20.0)
+                        bld["angle"] += bld.get("spinSpeed", -6.5) * DT
+                        if bld["y"] < y_min_b + bld["r"]:
+                            bld["y"] = y_min_b + bld["r"]
+                            bld["vy"] = abs(bld["vy"]) * random.uniform(0.85, 1.15)
+                        elif bld["y"] > y_max_b - bld["r"]:
+                            bld["y"] = y_max_b - bld["r"]
+                            bld["vy"] = -abs(bld["vy"]) * random.uniform(0.85, 1.15)
+                        if bld["x"] < STAGE1_SLOPE["xStart"] - 40.0:
+                            bld["x"] = STAGE1_SLOPE["xEnd"] - random.uniform(5.0, 60.0)
+                            bld["y"] = random.uniform(y_min_b + 12.0, y_max_b - 12.0)
+                            bld["vx"] = random.uniform(-340.0, -170.0)
+                            bld["vy"] = random.uniform(-165.0, 165.0)
 
                     r.turntable_angle += STAGE1_TURNTABLE["speed"] * DT
                     for pil in r.turntable_pillars:
