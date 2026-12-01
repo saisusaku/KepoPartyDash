@@ -1089,24 +1089,24 @@ const spriteBank = {
   tintedCache: new Map()
 };
 
-function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
+function extractRowFrames(srcCanvas, yStart, yEnd) {
   const sCtx = srcCanvas.getContext('2d');
   const w = srcCanvas.width;
   const h = yEnd - yStart;
-  if (h <= 4 || w <= xMinScan) return [];
+  if (h <= 4 || w <= 4) return [];
 
   const imgData = sCtx.getImageData(0, yStart, w, h);
   const data = imgData.data;
 
   const colHasContent = new Array(w).fill(false);
-  for (let x = xMinScan; x < w; x++) {
+  for (let x = 0; x < w; x++) {
     for (let y = 0; y < h; y++) {
       const idx = (y * w + x) * 4;
       const r = data[idx];
       const g = data[idx + 1];
       const b = data[idx + 2];
       const a = data[idx + 3];
-      const isBg = a < 25 || (r > 244 && g > 244 && b > 244);
+      const isBg = a < 25 || (r > 242 && g > 242 && b > 242);
       if (!isBg) {
         colHasContent[x] = true;
         break;
@@ -1114,22 +1114,37 @@ function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
     }
   }
 
-  const segments = [];
+  const rawSegments = [];
   let inSeg = false;
   let segStart = 0;
-  for (let x = xMinScan; x < w; x++) {
-    if (colHasContent[x] && !inSeg) {
-      inSeg = true;
-      segStart = x;
-    } else if (!colHasContent[x] && inSeg) {
-      inSeg = false;
-      if (x - segStart >= 16) {
-        segments.push({ x1: segStart, x2: x });
+  let gapCount = 0;
+
+  for (let x = 0; x < w; x++) {
+    if (colHasContent[x]) {
+      if (!inSeg) {
+        inSeg = true;
+        segStart = x;
+      }
+      gapCount = 0;
+    } else if (inSeg) {
+      gapCount++;
+      if (gapCount > 6) {
+        const segEnd = x - gapCount + 1;
+        if (segEnd - segStart >= 14) {
+          rawSegments.push({ x1: segStart, x2: segEnd });
+        }
+        inSeg = false;
+        gapCount = 0;
       }
     }
   }
-  if (inSeg && w - segStart >= 16) {
-    segments.push({ x1: segStart, x2: w });
+  if (inSeg && w - segStart >= 14) {
+    rawSegments.push({ x1: segStart, x2: w });
+  }
+
+  let segments = rawSegments;
+  if (segments.length > 4 && segments[0].x2 < w * 0.22) {
+    segments = segments.slice(1);
   }
 
   const frames = [];
@@ -1143,7 +1158,7 @@ function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
         const g = data[idx + 1];
         const b = data[idx + 2];
         const a = data[idx + 3];
-        const isBg = a < 25 || (r > 244 && g > 244 && b > 244);
+        const isBg = a < 25 || (r > 242 && g > 242 && b > 242);
         if (!isBg) {
           if (y < top) top = y;
           if (y > bottom) bottom = y;
@@ -1167,7 +1182,7 @@ function extractRowFrames(srcCanvas, yStart, yEnd, xMinScan) {
     const fImg = fCtx.getImageData(0, 0, fw, fh);
     const fData = fImg.data;
     for (let i = 0; i < fData.length; i += 4) {
-      if (fData[i] > 245 && fData[i + 1] > 245 && fData[i + 2] > 245) {
+      if (fData[i] > 242 && fData[i + 1] > 242 && fData[i + 2] > 242) {
         fData[i + 3] = 0;
       }
     }
@@ -1187,13 +1202,11 @@ function sliceSpriteSheet(img) {
   tCtx.drawImage(img, 0, 0);
 
   const H = temp.height;
-  const W = temp.width;
-  const xMinScan = Math.floor(W * 0.18);
   const rowH = Math.floor(H / 3);
 
-  spriteBank.walk = extractRowFrames(temp, 0, rowH, xMinScan);
-  spriteBank.run = extractRowFrames(temp, rowH, rowH * 2, xMinScan);
-  spriteBank.punch = extractRowFrames(temp, rowH * 2, H, xMinScan);
+  spriteBank.walk = extractRowFrames(temp, 0, rowH);
+  spriteBank.run = extractRowFrames(temp, rowH, rowH * 2);
+  spriteBank.punch = extractRowFrames(temp, rowH * 2, H);
   spriteBank.tintedCache.clear();
   spriteBank.loaded =
     spriteBank.walk.length > 0 &&
