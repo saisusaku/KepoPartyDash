@@ -3,27 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Party Dash 2D - Lobby, Bot & Podium</title>
+  <title>Party Dash 2D - Lobby, Bot &amp; Podium</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <div id="join-screen" class="overlay">
     <div class="card">
-      <div class="badge">MODE BOT &amp; ONLINE LOBBY · RONDE 1–4 · PODIUM</div>
+      <div class="badge">MODE BOT &amp; ONLINE LOBBY · STAGE 1–4 · PODIUM</div>
       <h1>PARTY DASH <span>2D</span></h1>
-      <p>Clear +1000 · Pukul/Bola/Panel +100 · Urutan 3 Gambar (3 Detik)</p>
+      <p>Clear +1000 · Pukul/Bola/Kartu +100 · Cocokkan Kartu &amp; Bertahan</p>
 
       <form id="join-form">
         <input
           type="text"
           id="player-name"
           placeholder="Nama pemain (ketik 'admin...' untuk Admin)"
-          maxlength="14"
+          maxlength="18"
           autocomplete="off"
           required
         />
 
-        <button type="button" id="play-bot-btn" class="bot-mode-btn">MAIN SAMA BOT (RONDE 1–4)</button>
+        <button type="button" id="play-bot-btn" class="bot-mode-btn">MAIN SAMA BOT (STAGE 1–4)</button>
 
         <div class="divider-label">ATAU MODE ONLINE (MASUK LOBBY)</div>
 
@@ -40,7 +40,7 @@
             type="text"
             id="room-title"
             placeholder="Nama Room Baru"
-            maxlength="20"
+            maxlength="24"
             autocomplete="off"
           />
         </div>
@@ -74,13 +74,13 @@
       <p id="lobby-status-text">Menunggu pemilik lobby (Admin) menekan START...</p>
 
       <div class="lobby-mode-row">
-        <label for="lobby-mode-select">Pilihan Ronde:</label>
+        <label for="lobby-mode-select">Pilihan Stage:</label>
         <select id="lobby-mode-select">
-          <option value="0" selected>Berurutan (Ronde 1 -> 4)</option>
-          <option value="1">Ronde 1: Balapan</option>
-          <option value="2">Ronde 2: Kumpulkan Bola</option>
-          <option value="3">Ronde 3: Urutan Panel Gambar</option>
-          <option value="4">Ronde 4: Duel Arena Mengecil</option>
+          <option value="0" selected>Berurutan (Stage 1 -&gt; 4)</option>
+          <option value="1">Stage 1: Obstacle Race</option>
+          <option value="2">Stage 2: Ball Toss</option>
+          <option value="3">Stage 3: Memory Card</option>
+          <option value="4">Stage 4: Shrinking Arena</option>
         </select>
       </div>
 
@@ -96,14 +96,14 @@
   <!-- HUD Atas -->
   <div id="hud" class="hidden">
     <div class="hud-pill room-pill">ROOM: <span id="hud-room">MAIN</span></div>
-    <div class="hud-pill mode-pill" id="hud-mode">RONDE 1: BALAPAN</div>
+    <div class="hud-pill mode-pill" id="hud-mode">STAGE 1</div>
     <div class="hud-pill score-pill">POIN: <span id="hud-score">0</span></div>
     <div class="hud-pill timer-pill"><span id="hud-timer">60</span>s</div>
-    <button type="button" id="orient-btn" class="hud-btn">MAP: AUTO</button>
+    <button type="button" id="orient-btn" class="hud-btn hidden">MAP: AUTO</button>
     <button type="button" id="fullmap-btn" class="hud-btn hidden">FULL MAP</button>
   </div>
 
-  <!-- Banner Urutan Petunjuk Ronde 3 -->
+  <!-- Banner Urutan Petunjuk Stage 3 -->
   <div id="sequence-hud" class="hidden">
     <div id="sequence-title">URUTAN GAMBAR</div>
     <canvas id="sequence-canvas" width="270" height="64"></canvas>
@@ -112,20 +112,20 @@
   <!-- Modal Podium & Klasemen Poin -->
   <div id="podium-overlay" class="hidden">
     <div class="podium-card">
-      <h2>PODIUM RONDE</h2>
+      <h2>PODIUM</h2>
       <div id="podium-stage"></div>
       <div class="standings-title">KLASEMEN SELURUH PESERTA (BERDASARKAN POIN)</div>
       <div id="standings-list"></div>
     </div>
   </div>
 
-  <!-- Panel Pemain Online -->
+  <!-- Panel Pemain Online (Hanya untuk Admin / Observer) -->
   <div id="online-panel" class="hidden">
     <div class="online-title">ONLINE (<span id="online-count">0</span>)</div>
     <ul id="online-list"></ul>
   </div>
 
-  <!-- Kontrol Spectator Saat Mati -->
+  <!-- Kontrol Spectator -->
   <div id="spectator-bar" class="hidden">
     <span id="spectator-label">MENONTON: -</span>
     <div class="spec-btns">
@@ -134,9 +134,9 @@
     </div>
   </div>
 
-  <!-- Indikator Dash & Tembak/Pukul -->
+  <!-- Indikator Dash & Pukul/Lempar -->
   <div id="dash-bar-wrap" class="hidden">
-    <div class="dash-label">DASH [SHIFT] · PUKUL/TEMBAK [F / J]</div>
+    <div class="dash-label">DASH [SHIFT / E] · PUKUL/LEMPAR [F / J]</div>
     <div class="dash-track">
       <div id="dash-fill"></div>
     </div>
@@ -146,9 +146,9 @@
 
   <!-- Kontrol Mobile / Touch -->
   <div id="mobile-controls" class="hidden">
-    <button id="btn-punch" class="action-btn punch-btn">PUKUL</button>
-    <button id="btn-jump" class="action-btn jump-btn">LOMPAT</button>
-    <button id="btn-dash" class="action-btn dash-btn">DASH</button>
+    <button type="button" id="btn-punch" class="action-btn punch-btn">PUKUL</button>
+    <button type="button" id="btn-jump" class="action-btn jump-btn">LOMPAT</button>
+    <button type="button" id="btn-dash" class="action-btn dash-btn">DASH</button>
   </div>
 
   <canvas id="game-canvas"></canvas>
