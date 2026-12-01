@@ -103,7 +103,7 @@ if (dashBarWrap) {
 }
 
 // ============================================================================
-// PERSISTENSI SESI AKTIF (AGAR TIDAK RESET KE STAGE 1 SAAT PINDAH TAB/TUTUP)
+// PERSISTENSI SESI AKTIF (AGAR TIDAK RESET / HANG SAAT PINDAH TAB/TUTUP)
 // ============================================================================
 function saveActiveSession(data) {
   try {
@@ -112,6 +112,7 @@ function saveActiveSession(data) {
       name: data.name || 'Player',
       isAdmin: Boolean(data.isAdmin),
       isObserver: Boolean(data.isObserver || data.isAdmin),
+      isBotMode: Boolean(data.isBotMode),
       savedAt: Date.now()
     }));
   } catch (_) {}
@@ -657,48 +658,6 @@ function unlockBgmOnInteraction() {
   }
 }
 
-document.addEventListener('visibilitychange', () => {
-  if (isAppInBackground()) {
-    stopBgmForAway();
-  } else {
-    if (serverState && serverState.phase !== 'STAGE_LOADING') {
-      stageLoadingState.active = false;
-      stageLoadingOverlay.style.display = 'none';
-    }
-    const saved = loadActiveSession();
-    if (saved && (!ws || ws.readyState !== WebSocket.OPEN)) {
-      connectSocket();
-    } else if (saved && !myId) {
-      sendWs({
-        type: 'reconnect_room',
-        roomCode: saved.roomCode,
-        name: saved.name,
-        isAdmin: saved.isAdmin,
-        isObserver: saved.isObserver
-      });
-    }
-    syncBgmWithGameState();
-  }
-});
-
-window.addEventListener('pagehide', () => {
-  stopBgmForAway();
-});
-
-window.addEventListener('blur', () => {
-  stopBgmForAway();
-});
-
-window.addEventListener('focus', () => {
-  if (!isAppInBackground()) {
-    const saved = loadActiveSession();
-    if (saved && (!ws || ws.readyState !== WebSocket.OPEN)) {
-      connectSocket();
-    }
-    syncBgmWithGameState();
-  }
-});
-
 ['pointerdown', 'touchstart', 'keydown', 'click'].forEach((ev) => {
   window.addEventListener(ev, unlockBgmOnInteraction, { passive: true });
 });
@@ -983,7 +942,11 @@ function triggerStageLoadingIfNeeded(state) {
   preloadStageAssets(stageNum);
 
   // Jika ronde sudah aktif berjalan (mis. saat reconnect/pindah tab/masuk di tengah jalan), langsung masuk tanpa menahan 10s
-  if ((isAppInBackground() && state.phase === 'PLAYING') || (state.phase === 'PLAYING' && typeof state.timer === 'number' && state.timer < 55)) {
+  if (
+    state.phase !== 'STAGE_LOADING' ||
+    (isAppInBackground() && state.phase === 'PLAYING') ||
+    (state.phase === 'PLAYING' && typeof state.timer === 'number' && state.timer < 55)
+  ) {
     stageLoadingState.shownSessions.add(sessionKey);
     stageLoadingState.active = false;
     stageLoadingOverlay.style.display = 'none';
@@ -1038,7 +1001,15 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
       if (stEl) stEl.textContent = 'ASET SIAP · MENUNGGU WAKTU LOADING SELESAI';
     }
 
-    if (serverState && serverState.phase === 'PLAYING' && isAppInBackground()) {
+    if (serverState && serverState.phase !== 'STAGE_LOADING') {
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
+      if (!stageLoadingState.doneSent) {
+        stageLoadingState.doneSent = true;
+        sendWs({ type: 'loading_done', sessionKey: stageLoadingState.sessionKey });
+      }
+      syncBgmWithGameState();
+    } else if (serverState && serverState.phase === 'PLAYING' && isAppInBackground()) {
       stageLoadingState.active = false;
       stageLoadingOverlay.style.display = 'none';
       if (!stageLoadingState.doneSent) {
@@ -1341,6 +1312,9 @@ let spectatorIndex = 0;
 let pendingJoinPayload = null;
 let ws = null;
 window.ws = null;
+let wsHeartbeatTimer = null;
+let wsReconnectTimer = null;
+let lastStateReceivedAt = Date.now();
 
 let world = { width: 4200, height: 760, startPos: 150, finishPos: 3960, trackMin: 115, trackMax: 645 };
 let serverState = null;
@@ -2064,6 +2038,9 @@ function playTone(type) {
   if (isStageLoadingActive() || isAppInBackground() || isObserverMode || isAdminMode) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.connect(gain);
@@ -2125,7 +2102,9 @@ function clearAllInputs() {
 
 function sendWs(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(obj));
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch (_) {}
   }
 }
 
@@ -2242,6 +2221,40 @@ function renderOnlinePlayers(roster) {
     .join('');
 }
 
+function startWsHeartbeat() {
+  if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
+  wsHeartbeatTimer = setInterval(() => {
+    if (!ws) return;
+    if (ws.readyState === WebSocket.OPEN) {
+      sendWs({ type: 'ping' });
+      // Jika sudah kembali ke foreground tapi tidak menerima state > 4 detik, paksa sambung ulang
+      if (!isAppInBackground() && myId && Date.now() - lastStateReceivedAt > 4000) {
+        forceReconnectSocket();
+      }
+    } else if (!isAppInBackground() && ws.readyState === WebSocket.CLOSED) {
+      connectSocket();
+    }
+  }, 2500);
+}
+
+function forceReconnectSocket() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (ws) {
+    try {
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.onmessage = null;
+      ws.close();
+    } catch (_) {}
+    ws = null;
+    window.ws = null;
+  }
+  connectSocket();
+}
+
 function connectSocket() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
@@ -2249,17 +2262,19 @@ function connectSocket() {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${window.location.host}/ws`);
   window.ws = ws;
+  lastStateReceivedAt = Date.now();
 
   ws.onopen = () => {
+    lastStateReceivedAt = Date.now();
     const saved = loadActiveSession();
     if (saved && saved.roomCode) {
-      // Pulihkan sesi room yang sedang berjalan tanpa mengulang dari Stage 1
       sendWs({
         type: 'reconnect_room',
         roomCode: saved.roomCode,
         name: saved.name,
         isAdmin: saved.isAdmin,
-        isObserver: saved.isObserver
+        isObserver: saved.isObserver,
+        isBotMode: saved.isBotMode
       });
       pendingJoinPayload = null;
     } else if (pendingJoinPayload) {
@@ -2271,6 +2286,7 @@ function connectSocket() {
   };
 
   ws.onmessage = (event) => {
+    lastStateReceivedAt = Date.now();
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -2288,8 +2304,16 @@ function connectSocket() {
     } else if (msg.type === 'reconnect_failed') {
       clearActiveSession();
       myId = null;
+      serverState = null;
+      renderEntities = {};
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
+      if (podiumOverlay) podiumOverlay.classList.add('hidden');
+      if (lobbyOverlay) lobbyOverlay.classList.add('hidden');
       if (joinScreen) joinScreen.classList.remove('hidden');
       if (hud) hud.classList.add('hidden');
+      if (mobileControls) mobileControls.classList.add('hidden');
+      playerMarkerBadge.style.display = 'none';
       showMenuNotice(msg.message || 'Sesi room sebelumnya sudah berakhir.');
       sendWs({ type: 'list_rooms' });
     } else if (msg.type === 'name_taken' || msg.type === 'error') {
@@ -2314,7 +2338,8 @@ function connectSocket() {
         roomCode: msg.roomCode,
         name: myNameFallback,
         isAdmin: isAdminMode,
-        isObserver: isObserverMode
+        isObserver: isObserverMode,
+        isBotMode: Boolean(msg.isBotMode)
       });
 
       showMenuNotice('');
@@ -2323,6 +2348,8 @@ function connectSocket() {
         fullMapView = false;
         stageLoadingState.shownSessions.clear();
       }
+      stageLoadingState.active = false;
+      stageLoadingOverlay.style.display = 'none';
       eliminatedBannerState.active = false;
       eliminatedBannerState.wasEliminated = false;
       eliminatedBigBanner.style.display = 'none';
@@ -2362,11 +2389,83 @@ function connectSocket() {
     }
   };
 
+  ws.onerror = () => {
+    try {
+      ws.close();
+    } catch (_) {}
+  };
+
   ws.onclose = () => {
-    setTimeout(connectSocket, 1500);
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = setTimeout(connectSocket, 900);
   };
 }
 connectSocket();
+startWsHeartbeat();
+
+function resumeFromBackgroundOrFocus() {
+  lastTime = performance.now();
+  clearAllInputs();
+  analogState.active = false;
+  analogState.touchId = null;
+  syncAnalogAnchor();
+
+  if (serverState && serverState.phase !== 'STAGE_LOADING') {
+    stageLoadingState.active = false;
+    stageLoadingOverlay.style.display = 'none';
+  }
+
+  const saved = loadActiveSession();
+  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+    forceReconnectSocket();
+  } else if (ws.readyState === WebSocket.OPEN) {
+    if (saved && saved.roomCode && (!myId || Date.now() - lastStateReceivedAt > 2500)) {
+      sendWs({
+        type: 'reconnect_room',
+        roomCode: saved.roomCode,
+        name: saved.name,
+        isAdmin: saved.isAdmin,
+        isObserver: saved.isObserver,
+        isBotMode: saved.isBotMode
+      });
+    } else {
+      sendWs({ type: 'ping' });
+    }
+  }
+  syncBgmWithGameState();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (isAppInBackground()) {
+    clearAllInputs();
+    sendInput();
+    stopBgmForAway();
+  } else {
+    resumeFromBackgroundOrFocus();
+  }
+});
+
+window.addEventListener('pageshow', () => {
+  if (!isAppInBackground()) {
+    resumeFromBackgroundOrFocus();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  clearAllInputs();
+  stopBgmForAway();
+});
+
+window.addEventListener('blur', () => {
+  clearAllInputs();
+  stopBgmForAway();
+});
+
+window.addEventListener('focus', () => {
+  if (!isAppInBackground()) {
+    resumeFromBackgroundOrFocus();
+  }
+});
 
 if (refreshRoomsBtn) {
   refreshRoomsBtn.addEventListener('click', () => {
@@ -3422,18 +3521,6 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
-  // Indikator visual efek TERPLESET (slipTimer)
-  if (ent.slipTimer) {
-    ctx.save();
-    ctx.strokeStyle = '#00F5D4';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    ctx.ellipse(0, 6, (ent.radius || 22) + 10, 12, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   const topHeadY = bodyY - targetHeight * 0.72 - 10;
 
   if (isMe) {
@@ -3544,7 +3631,7 @@ function updateAndDrawParticles(dt) {
 
 let lastTime = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
   animClock += dt;
 
