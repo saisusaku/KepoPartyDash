@@ -99,8 +99,28 @@ if (dashBarWrap) {
 }
 
 // ============================================================================
-// LAYOUT KONTROLER GAYA MOBA DI POJOK KANAN ATAS
+// ANALOG STATE & LAYOUT KONTROLER MOBA (DIDEKLARASIKAN SEBELUM RESIZE)
 // ============================================================================
+const analogState = {
+  active: false,
+  touchId: null,
+  originX: 84,
+  originY: 0,
+  knobX: 84,
+  knobY: 0,
+  maxRadius: 52
+};
+
+function syncAnalogAnchor() {
+  if (!canvas) return;
+  analogState.originX = 84;
+  analogState.originY = Math.max(140, (canvas.height || 600) - 84);
+  if (!analogState.active) {
+    analogState.knobX = analogState.originX;
+    analogState.knobY = analogState.originY;
+  }
+}
+
 function applyMobaControllerLayout() {
   if (!mobileControls) return;
 
@@ -192,6 +212,22 @@ function applyMobaControllerLayout() {
     `;
   }
 }
+
+function resizeCanvas() {
+  const vv = window.visualViewport;
+  const w = vv ? Math.round(vv.width) : window.innerWidth;
+  const h = vv ? Math.round(vv.height) : window.innerHeight;
+  canvas.width = w || window.innerWidth || 800;
+  canvas.height = h || window.innerHeight || 600;
+  syncAnalogAnchor();
+  applyMobaControllerLayout();
+}
+window.addEventListener('resize', resizeCanvas);
+window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 80));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resizeCanvas);
+}
+resizeCanvas();
 applyMobaControllerLayout();
 
 const MIN_ONLINE_PLAYERS_CLIENT = 2;
@@ -335,7 +371,7 @@ if (playerNameInput) {
 
 function initSideTabsInMenu() {
   if (!joinScreen) return;
-  const card = joinScreen.querySelector('.join-card, .card, .panel, form')?.parentElement || joinScreen;
+  const card = joinScreen.querySelector('.join-card, .card, .panel') || joinScreen;
 
   const wrapper = document.createElement('div');
   wrapper.id = 'mode-side-tab-layout';
@@ -354,7 +390,7 @@ function initSideTabsInMenu() {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    min-width: 132px;
+    min-width: 124px;
     padding: 8px;
     border-radius: 14px;
     background: rgba(11, 19, 43, 0.72);
@@ -387,12 +423,12 @@ function initSideTabsInMenu() {
 
   const onlineSection = document.createElement('div');
   onlineSection.id = 'section-mode-online';
-  onlineSection.style.cssText = 'flex: 1 1 240px; min-width: 0;';
+  onlineSection.style.cssText = 'flex: 1 1 220px; min-width: 0;';
 
   const botSection = document.createElement('div');
   botSection.id = 'section-mode-bot';
   botSection.style.cssText = `
-    flex: 1 1 240px;
+    flex: 1 1 220px;
     min-width: 0;
     display: none;
     padding: 14px;
@@ -404,7 +440,7 @@ function initSideTabsInMenu() {
   [roomCodeInput, roomTitleInput, createBtn, refreshRoomsBtn, roomsContainer].forEach((el) => {
     if (!el) return;
     const targetBlock = el.closest('.form-group, .row, .room-controls, .rooms-box') || el;
-    if (!onlineSection.contains(targetBlock) && targetBlock !== joinScreen && targetBlock !== card) {
+    if (!onlineSection.contains(targetBlock) && targetBlock !== joinScreen && targetBlock !== card && targetBlock !== joinForm) {
       onlineSection.appendChild(targetBlock);
     }
   });
@@ -441,9 +477,11 @@ function initSideTabsInMenu() {
     onlineSection.style.display = isOnline ? 'block' : 'none';
     botSection.style.display = isOnline ? 'none' : 'block';
 
-    const submitBtn = joinForm ? joinForm.querySelector('button[type="submit"]') : null;
-    if (submitBtn) {
-      submitBtn.style.display = isOnline ? '' : 'none';
+    if (joinForm) {
+      const submitBtn = joinForm.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.style.display = isOnline ? '' : 'none';
+      }
     }
     syncAdminInputState();
     showMenuNotice('');
@@ -909,7 +947,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 
       document.getElementById('stage-loading-countdown').textContent = `${rem.toFixed(1)}s`;
       document.getElementById('stage-loading-bar').style.width = `${pct}%`;
-      centerBanner.classList.add('hidden');
+      if (centerBanner) centerBanner.classList.add('hidden');
       eliminatedBigBanner.style.display = 'none';
       setBgmTrack('menu');
 
@@ -1241,19 +1279,19 @@ function returnToMainMenu() {
   eliminatedBannerState.active = false;
   eliminatedBannerState.wasEliminated = false;
   eliminatedBigBanner.style.display = 'none';
-  podiumOverlay.classList.add('hidden');
-  lobbyOverlay.classList.add('hidden');
-  sequenceHud.classList.add('hidden');
-  spectatorBar.classList.add('hidden');
-  hud.classList.add('hidden');
+  if (podiumOverlay) podiumOverlay.classList.add('hidden');
+  if (lobbyOverlay) lobbyOverlay.classList.add('hidden');
+  if (sequenceHud) sequenceHud.classList.add('hidden');
+  if (spectatorBar) spectatorBar.classList.add('hidden');
+  if (hud) hud.classList.add('hidden');
   if (onlinePanel) onlinePanel.classList.add('hidden');
   if (dashBarWrap) {
     dashBarWrap.classList.add('hidden');
     dashBarWrap.style.display = 'none';
   }
-  mobileControls.classList.add('hidden');
+  if (mobileControls) mobileControls.classList.add('hidden');
   playerMarkerBadge.style.display = 'none';
-  joinScreen.classList.remove('hidden');
+  if (joinScreen) joinScreen.classList.remove('hidden');
   syncAdminInputState();
   setBgmTrack('menu');
   sendWs({ type: 'list_rooms' });
@@ -1283,6 +1321,7 @@ document.body.appendChild(playerMarkerBadge);
 
 function updatePlayerMarkerBadge(meEnt) {
   const txtEl = document.getElementById('player-marker-text');
+  if (!txtEl) return;
   if (!myId) {
     playerMarkerBadge.style.display = 'none';
     return;
@@ -1355,10 +1394,6 @@ function clampEntityToRound3Bounds(ent, state) {
   ent.ry = Math.max(b.minY + rad, Math.min(b.maxY - rad, ent.ry));
 }
 
-function isVerticalLayout() {
-  return false;
-}
-
 function toViewPos(wx, wy) {
   return { vx: wx, vy: wy };
 }
@@ -1374,14 +1409,11 @@ function getBaseZoom() {
     return 1.0;
   }
 
-  // Sesuaikan skala tinggi arena ke layar HP + jaga lebar pandang tetap lega
   const heightFit = canvas.height / bounds.h;
   const widthComfort = canvas.width / 1180;
   if (canvas.height >= canvas.width) {
-    // Portrait HP: pastikan arena tidak kebesaran & mudah dipantau
     return Math.max(0.46, Math.min(0.75, Math.min(heightFit * 0.88, widthComfort * 1.15)));
   }
-  // Landscape HP: pas penuh vertikal terhadap tinggi viewport HP
   return Math.max(0.52, Math.min(1.0, heightFit));
 }
 
@@ -1406,8 +1438,8 @@ function cycleSpectator(delta) {
   spectatorIndex = (spectatorIndex + delta + targets.length) % targets.length;
 }
 
-specPrevBtn.addEventListener('click', () => cycleSpectator(-1));
-specNextBtn.addEventListener('click', () => cycleSpectator(1));
+if (specPrevBtn) specPrevBtn.addEventListener('click', () => cycleSpectator(-1));
+if (specNextBtn) specNextBtn.addEventListener('click', () => cycleSpectator(1));
 
 function roundRectPath(targetCtx, x, y, w, h, r) {
   const rad = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
@@ -1715,13 +1747,14 @@ function drawFancyBasket(bk) {
 }
 
 function renderLobby(state) {
+  if (!lobbyOverlay) return;
   if (!myId || state.isBotMode || state.phase !== 'LOBBY') {
     lobbyOverlay.classList.add('hidden');
     return;
   }
   lobbyOverlay.classList.remove('hidden');
-  lobbyRoomCode.textContent = state.roomCode;
-  lobbyRoomName.textContent = state.roomName;
+  if (lobbyRoomCode) lobbyRoomCode.textContent = state.roomCode;
+  if (lobbyRoomName) lobbyRoomName.textContent = state.roomName;
 
   const roster = state.onlinePlayers || [];
   const activePlayerCount = typeof state.activePlayerCount === 'number'
@@ -1730,47 +1763,53 @@ function renderLobby(state) {
   const minReq = state.minPlayers || MIN_ONLINE_PLAYERS_CLIENT;
   const enoughPlayers = activePlayerCount >= minReq;
 
-  lobbyPlayerCount.textContent = `${activePlayerCount}/${minReq} min`;
-  lobbyPlayerList.innerHTML = roster.length > 0
-    ? roster
-      .map(p => `
-        <li class="lobby-player-row">
-          <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
-          <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'SIAP')}</span>
-        </li>
-      `)
-      .join('')
-    : `<li class="lobby-player-row"><span>Belum ada player masuk ke lobby</span><span class="host-badge">MENUNGGU</span></li>`;
+  if (lobbyPlayerCount) lobbyPlayerCount.textContent = `${activePlayerCount}/${minReq} min`;
+  if (lobbyPlayerList) {
+    lobbyPlayerList.innerHTML = roster.length > 0
+      ? roster
+        .map(p => `
+          <li class="lobby-player-row">
+            <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
+            <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'SIAP')}</span>
+          </li>
+        `)
+        .join('')
+      : `<li class="lobby-player-row"><span>Belum ada player masuk ke lobby</span><span class="host-badge">MENUNGGU</span></li>`;
+  }
 
   const canStart = (myId === state.hostId) || isAdminMode || isObserverMode;
-  if (canStart) {
-    startGameBtn.classList.remove('hidden');
-    lobbyModeSelect.disabled = false;
-    if (enoughPlayers) {
-      startGameBtn.disabled = false;
-      lobbyStatusText.textContent = `Player sudah ${activePlayerCount}/${minReq}. Tekan START untuk memulai!`;
+  if (startGameBtn && lobbyModeSelect && lobbyStatusText) {
+    if (canStart) {
+      startGameBtn.classList.remove('hidden');
+      lobbyModeSelect.disabled = false;
+      if (enoughPlayers) {
+        startGameBtn.disabled = false;
+        lobbyStatusText.textContent = `Player sudah ${activePlayerCount}/${minReq}. Tekan START untuk memulai!`;
+      } else {
+        startGameBtn.disabled = true;
+        lobbyStatusText.textContent = `Menunggu minimal ${minReq} player di lobby (sekarang ${activePlayerCount}/${minReq})...`;
+      }
     } else {
-      startGameBtn.disabled = true;
-      lobbyStatusText.textContent = `Menunggu minimal ${minReq} player di lobby (sekarang ${activePlayerCount}/${minReq})...`;
+      startGameBtn.classList.add('hidden');
+      lobbyModeSelect.disabled = true;
+      lobbyStatusText.textContent = `Menunggu minimal ${minReq} player (${activePlayerCount}/${minReq}) & Admin menekan START...`;
     }
-  } else {
-    startGameBtn.classList.add('hidden');
-    lobbyModeSelect.disabled = true;
-    lobbyStatusText.textContent = `Menunggu minimal ${minReq} player (${activePlayerCount}/${minReq}) & Admin menekan START...`;
   }
 }
 
-startGameBtn.addEventListener('click', () => {
-  if (startGameBtn.disabled) return;
-  const val = Number(lobbyModeSelect.value);
-  sendWs({
-    type: 'start_game',
-    modeIndex: val > 0 ? val : null
+if (startGameBtn) {
+  startGameBtn.addEventListener('click', () => {
+    if (startGameBtn.disabled) return;
+    const val = lobbyModeSelect ? Number(lobbyModeSelect.value) : 0;
+    sendWs({
+      type: 'start_game',
+      modeIndex: val > 0 ? val : null
+    });
   });
-});
+}
 
 function renderSequenceHud(state) {
-  sequenceHud.classList.add('hidden');
+  if (sequenceHud) sequenceHud.classList.add('hidden');
 }
 
 function getWinnerAvatarHtml(winnerItem) {
@@ -1787,6 +1826,7 @@ function getWinnerAvatarHtml(winnerItem) {
 }
 
 function renderPodium(state) {
+  if (!podiumOverlay || !podiumStage || !standingsList) return;
   if (!state || state.phase !== 'PODIUM') {
     podiumOverlay.classList.add('hidden');
     return;
@@ -1851,9 +1891,9 @@ function renderPodium(state) {
     })
     .join('');
 
-  if (isFinalMatchEnd && !standingsList.parentElement.contains(backToMenuBtn)) {
+  if (isFinalMatchEnd && standingsList.parentElement && !standingsList.parentElement.contains(backToMenuBtn)) {
     standingsList.parentElement.appendChild(backToMenuBtn);
-  } else if (!isFinalMatchEnd && standingsList.parentElement.contains(backToMenuBtn)) {
+  } else if (!isFinalMatchEnd && standingsList.parentElement && standingsList.parentElement.contains(backToMenuBtn)) {
     backToMenuBtn.remove();
   }
 }
@@ -1905,24 +1945,6 @@ function playTone(type) {
     }
   } catch (_) {}
 }
-
-function resizeCanvas() {
-  const vv = window.visualViewport;
-  const w = vv ? Math.round(vv.width) : window.innerWidth;
-  const h = vv ? Math.round(vv.height) : window.innerHeight;
-  canvas.width = w;
-  canvas.height = h;
-  if (typeof syncAnalogAnchor === 'function') {
-    syncAnalogAnchor();
-  }
-  applyMobaControllerLayout();
-}
-window.addEventListener('resize', resizeCanvas);
-window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 80));
-if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', resizeCanvas);
-}
-resizeCanvas();
 
 const input = { up: false, down: false, left: false, right: false, jump: false, dash: false, punch: false };
 
@@ -2009,6 +2031,7 @@ function buildJoinPayload(actionType, extra = {}) {
 }
 
 function renderRoomList(roomsArr) {
+  if (!roomsContainer) return;
   latestRoomsList = Array.isArray(roomsArr) ? roomsArr : [];
   if (!latestRoomsList.length) {
     roomsContainer.innerHTML = '<div>Belum ada lobby online aktif.</div>';
@@ -2040,7 +2063,7 @@ function renderOnlinePlayers(roster) {
     if (onlinePanel) onlinePanel.classList.add('hidden');
     return;
   }
-  if (!roster) return;
+  if (!roster || !onlineCount || !onlineList) return;
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
     .map((p) => {
@@ -2068,7 +2091,13 @@ function connectSocket() {
   };
 
   ws.onmessage = (event) => {
-    const msg = JSON.parse(event.data);
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+
     if (msg.type === 'rooms') {
       renderRoomList(msg.rooms);
     } else if (msg.type === 'left_to_menu') {
@@ -2097,9 +2126,10 @@ function connectSocket() {
       eliminatedBannerState.active = false;
       eliminatedBannerState.wasEliminated = false;
       eliminatedBigBanner.style.display = 'none';
-      hudRoom.textContent = `${msg.roomCode}`;
-      joinScreen.classList.add('hidden');
-      hud.classList.remove('hidden');
+
+      if (hudRoom) hudRoom.textContent = `${msg.roomCode}`;
+      if (joinScreen) joinScreen.classList.add('hidden');
+      if (hud) hud.classList.remove('hidden');
       syncOnlinePanelVisibility();
       resizeCanvas();
 
@@ -2108,17 +2138,21 @@ function connectSocket() {
         dashBarWrap.style.display = 'none';
       }
 
-      if (isObserverMode || isAdminMode) {
-        mobileControls.classList.add('hidden');
-      } else {
-        mobileControls.classList.remove('hidden');
-        applyMobaControllerLayout();
+      if (mobileControls) {
+        if (isObserverMode || isAdminMode) {
+          mobileControls.classList.add('hidden');
+        } else {
+          mobileControls.classList.remove('hidden');
+          applyMobaControllerLayout();
+        }
       }
 
-      if (isAdminMode || isObserverMode) {
-        fullmapBtn.classList.remove('hidden');
-      } else {
-        fullmapBtn.classList.add('hidden');
+      if (fullmapBtn) {
+        if (isAdminMode || isObserverMode) {
+          fullmapBtn.classList.remove('hidden');
+        } else {
+          fullmapBtn.classList.add('hidden');
+        }
       }
       syncBgmWithGameState();
     } else if (msg.type === 'state') {
@@ -2132,13 +2166,17 @@ function connectSocket() {
 }
 connectSocket();
 
-refreshRoomsBtn.addEventListener('click', () => {
-  sendWs({ type: 'list_rooms' });
-});
+if (refreshRoomsBtn) {
+  refreshRoomsBtn.addEventListener('click', () => {
+    sendWs({ type: 'list_rooms' });
+  });
+}
 
-fullmapBtn.addEventListener('click', () => {
-  fullMapView = !fullMapView;
-});
+if (fullmapBtn) {
+  fullmapBtn.addEventListener('click', () => {
+    fullMapView = !fullMapView;
+  });
+}
 
 function triggerHitOrThrownShake(strength = 8) {
   if (isStageLoadingActive() || isObserverMode || isAdminMode) return;
@@ -2194,6 +2232,10 @@ function syncBallsState(ballsArr) {
 
 function handleState(state) {
   serverState = state;
+  if (myId && joinScreen && !joinScreen.classList.contains('hidden')) {
+    joinScreen.classList.add('hidden');
+    if (hud) hud.classList.remove('hidden');
+  }
   triggerStageLoadingIfNeeded(state);
   syncBgmWithGameState();
 
@@ -2202,10 +2244,14 @@ function handleState(state) {
     ? state.activePlayerCount
     : (state.onlinePlayers || []).filter(p => !p.isObserver && !p.isAdmin).length;
 
-  hudMode.textContent = state.phase === 'LOBBY'
-    ? `LOBBY (${activePlayerCount}/${minReq})`
-    : state.modeName;
-  hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
+  if (hudMode) {
+    hudMode.textContent = state.phase === 'LOBBY'
+      ? `LOBBY (${activePlayerCount}/${minReq})`
+      : state.modeName;
+  }
+  if (hudTimer) {
+    hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
+  }
 
   syncOnlinePanelVisibility(state);
   renderOnlinePlayers(state.onlinePlayers);
@@ -2227,15 +2273,17 @@ function handleState(state) {
     }
   }
 
-  if (state.phase === 'COUNTDOWN' && !isStageLoadingActive()) {
-    centerBanner.classList.remove('hidden');
-    centerBanner.textContent = state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!';
-  } else {
-    centerBanner.classList.add('hidden');
+  if (centerBanner) {
+    if (state.phase === 'COUNTDOWN' && !isStageLoadingActive()) {
+      centerBanner.classList.remove('hidden');
+      centerBanner.textContent = state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!';
+    } else {
+      centerBanner.classList.add('hidden');
+    }
   }
 
   const activeIds = new Set();
-  for (const ent of state.entities) {
+  for (const ent of state.entities || []) {
     if (ent.isObserver || ent.isAdmin) continue;
     if (!isObserverMode && !isAdminMode) {
       if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
@@ -2265,7 +2313,7 @@ function handleState(state) {
     return getHueShiftForEntity(ent);
   }
 
-  for (const ent of state.entities) {
+  for (const ent of state.entities || []) {
     if (!activeIds.has(ent.id)) continue;
 
     if (!renderEntities[ent.id]) {
@@ -2308,7 +2356,7 @@ function handleState(state) {
     }
 
     if (isPlayerMe(ent)) {
-      hudScore.textContent = ent.score;
+      if (hudScore) hudScore.textContent = ent.score;
       if (isRound1Finished(ent)) {
         clearAllInputs();
       }
@@ -2450,26 +2498,6 @@ if (dashBtnEl) {
 // ============================================================================
 // ANALOG ARAH SENTUH FIXED DI POJOK KIRI BAWAH
 // ============================================================================
-const analogState = {
-  active: false,
-  touchId: null,
-  originX: 84,
-  originY: 0,
-  knobX: 84,
-  knobY: 0,
-  maxRadius: 52
-};
-
-function syncAnalogAnchor() {
-  analogState.originX = 84;
-  analogState.originY = Math.max(140, canvas.height - 84);
-  if (!analogState.active) {
-    analogState.knobX = analogState.originX;
-    analogState.knobY = analogState.originY;
-  }
-}
-syncAnalogAnchor();
-
 function updateAnalogDirection(dx, dy) {
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) {
@@ -2517,7 +2545,7 @@ canvas.addEventListener('touchstart', (e) => {
   syncAnalogAnchor();
   for (const t of e.changedTouches) {
     const distFromAnchor = Math.hypot(t.clientX - analogState.originX, t.clientY - analogState.originY);
-    if (distFromAnchor <= analogState.maxRadius + 46) {
+    if (distFromAnchor <= analogState.maxRadius + 50) {
       e.preventDefault();
       analogState.active = true;
       analogState.touchId = t.identifier;
@@ -2592,7 +2620,7 @@ function drawTouchAnalog() {
   ctx.restore();
 }
 
-playBotBtn.addEventListener('click', () => {
+function submitPlayBots() {
   const adminFlag = isAdminSelectionActive();
   const nameVal = adminFlag
     ? 'Admin'
@@ -2606,26 +2634,46 @@ playBotBtn.addEventListener('click', () => {
     isAdmin: adminFlag,
     isObserver: adminFlag
   };
-  sendWs(pendingJoinPayload);
-});
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    connectSocket();
+  } else {
+    sendWs(pendingJoinPayload);
+  }
+}
 
-joinForm.addEventListener('submit', (e) => {
-  e.preventDefault();
-  const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || 'MAIN').toUpperCase();
-  if (roomCodeInput) roomCodeInput.value = codeVal;
-  pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal });
-  sendWs(pendingJoinPayload);
-});
+if (playBotBtn) {
+  playBotBtn.addEventListener('click', submitPlayBots);
+}
 
-createBtn.addEventListener('click', () => {
-  const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
-  const titleVal = (roomTitleInput && roomTitleInput.value.trim()) || '';
-  pendingJoinPayload = buildJoinPayload('create_and_join', {
-    roomCode: codeVal,
-    roomName: titleVal
+if (joinForm) {
+  joinForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || 'MAIN').toUpperCase();
+    if (roomCodeInput) roomCodeInput.value = codeVal;
+    pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal });
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      connectSocket();
+    } else {
+      sendWs(pendingJoinPayload);
+    }
   });
-  sendWs(pendingJoinPayload);
-});
+}
+
+if (createBtn) {
+  createBtn.addEventListener('click', () => {
+    const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
+    const titleVal = (roomTitleInput && roomTitleInput.value.trim()) || '';
+    pendingJoinPayload = buildJoinPayload('create_and_join', {
+      roomCode: codeVal,
+      roomName: titleVal
+    });
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      connectSocket();
+    } else {
+      sendWs(pendingJoinPayload);
+    }
+  });
+}
 
 function applyWorldTransform() {
   ctx.save();
@@ -3111,7 +3159,7 @@ function loop(now) {
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
 
   if ((isAdminMode || isObserverMode) && fullMapView) {
-    spectatorBar.classList.add('hidden');
+    if (spectatorBar) spectatorBar.classList.add('hidden');
     const targetZoom = Math.min(canvas.width / bounds.w, canvas.height / bounds.h);
     camera.zoom += (targetZoom - camera.zoom) * Math.min(1, dt * 8);
     const viewW = canvas.width / camera.zoom;
@@ -3139,12 +3187,14 @@ function loop(now) {
       serverState &&
       serverState.phase !== 'PODIUM'
     ) {
-      spectatorBar.classList.remove('hidden');
+      if (spectatorBar) spectatorBar.classList.remove('hidden');
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
-      spectatorLabel.textContent = (isObserverMode || isAdminMode)
-        ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
-        : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
+      if (spectatorLabel) {
+        spectatorLabel.textContent = (isObserverMode || isAdminMode)
+          ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
+          : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
+      }
 
       const fPos = toViewPos(focusEnt.rx ?? focusEnt.x, focusEnt.ry ?? focusEnt.y);
       const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, fPos.vx - viewW * 0.36)) : -(viewW - bounds.w) * 0.5;
@@ -3152,7 +3202,7 @@ function loop(now) {
       camera.x += (targetCamX - camera.x) * Math.min(1, dt * 9);
       camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
     } else {
-      spectatorBar.classList.add('hidden');
+      if (spectatorBar) spectatorBar.classList.add('hidden');
       const followEnt = (me && !me.eliminated && !isRound1Finished(me))
         ? me
         : (holdingEliminatedBanner && me ? me : specTargets[0]);
