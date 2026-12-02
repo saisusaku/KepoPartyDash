@@ -5,6 +5,58 @@ const MAX_PARTICIPANTS = 30;
 const CULL_MARGIN = 160;
 const SESSION_STORAGE_KEY = 'partydash2d_active_session_v2';
 
+// ============================================================================
+// STATE & UI GAME (DIDEKLARASIKAN DI AWAL AGAR AMAN DARI TDZ)
+// ============================================================================
+let myId = null;
+let myNameFallback = 'Player';
+let isAdminMode = false;
+let isObserverMode = false;
+let isHostMode = false;
+let fullMapView = false;
+let spectatorIndex = 0;
+let pendingJoinPayload = null;
+let ws = null;
+window.ws = null;
+let wsHeartbeatTimer = null;
+let wsReconnectTimer = null;
+let lastStateReceivedAt = Date.now();
+
+let world = { width: 4200, height: 760, startPos: 150, finishPos: 3960, trackMin: 115, trackMax: 645 };
+let serverState = null;
+let renderEntities = {};
+let renderBalls = [];
+let particles = [];
+let camera = { x: 0, y: 0, zoom: 1.1, shake: 0 };
+let animClock = 0;
+let lastTime = performance.now();
+
+let latestRoomsList = [];
+let latestOnlineRoster = [];
+let savedPlayerNameDraft = '';
+let desiredLobbyBotCount = 8;
+
+const STAGE_LOADING_DURATION_SEC = 10;
+const ELIMINATED_BANNER_DURATION_SEC = 3;
+
+let stageLoadingState = {
+  active: false,
+  stageKey: null,
+  sessionKey: null,
+  endAt: 0,
+  remaining: 0,
+  doneSent: false,
+  preloadedDone: false,
+  shownSessions: new Set()
+};
+
+let eliminatedBannerState = {
+  active: false,
+  remaining: 0,
+  wasEliminated: false,
+  lastPos: null
+};
+
 // Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
   let vpMeta = document.querySelector('meta[name="viewport"]');
@@ -104,6 +156,35 @@ if (dashBarWrap) {
 
 if (playBotBtn) {
   playBotBtn.style.display = 'none';
+}
+
+function isStageLoadingActive() {
+  return Boolean(stageLoadingState && stageLoadingState.active);
+}
+
+function isPlayerMe(ent) {
+  if (!ent || isObserverMode || isAdminMode || ent.isObserver || ent.isAdmin) return false;
+  if (myId && ent.id === myId) return true;
+  const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver && !e.isAdmin);
+  return !ent.isBot && humans.length === 1;
+}
+
+function isRound1Finished(ent) {
+  if (!ent) return false;
+  if (ent.hiddenAfterFinish) return true;
+  const isMode1 = serverState && serverState.modeIndex === 1;
+  const markedFinished = Boolean(
+    ent.finished ||
+    ent.hasFinished ||
+    ent.isFinished ||
+    ent.finishRank ||
+    ent.rank
+  );
+  if (isMode1 && markedFinished) return true;
+  if (isMode1 && typeof ent.x === 'number' && ent.x >= (world.finishPos || 3960) + 12 && ent.finished !== false) {
+    return Boolean(ent.finished || ent.hasFinished);
+  }
+  return false;
 }
 
 // ============================================================================
@@ -316,11 +397,6 @@ applyMobaControllerLayout();
 // ============================================================================
 // MENU UTAMA SEDERHANA (NAMA & MASUK/BUAT ROOM) + JUMLAH BOT DI LOBBY
 // ============================================================================
-let latestRoomsList = [];
-let latestOnlineRoster = [];
-let savedPlayerNameDraft = '';
-let desiredLobbyBotCount = 8;
-
 const menuNoticeEl = document.createElement('div');
 menuNoticeEl.id = 'menu-notice-banner';
 menuNoticeEl.style.cssText = `
@@ -450,7 +526,6 @@ if (playerNameInput) {
   });
 }
 
-// Sisipkan notice banner & kontrol Jumlah Bot di dalam Lobby
 let lobbyBotCountInput = null;
 let lobbyApplyBotBtn = null;
 
@@ -631,10 +706,6 @@ function setBgmTrack(trackKey) {
   }
 }
 
-function isStageLoadingActive() {
-  return Boolean(typeof stageLoadingState !== 'undefined' && stageLoadingState.active);
-}
-
 function resolveDesiredBgmKey() {
   if (isStageLoadingActive()) {
     return 'menu';
@@ -751,27 +822,6 @@ const STAGE_GUIDES = {
       'Gunakan pukul dan dash untuk menjatuhkan lawan dari platform.'
     ]
   }
-};
-
-const STAGE_LOADING_DURATION_SEC = 10;
-const ELIMINATED_BANNER_DURATION_SEC = 3;
-
-let stageLoadingState = {
-  active: false,
-  stageKey: null,
-  sessionKey: null,
-  endAt: 0,
-  remaining: 0,
-  doneSent: false,
-  preloadedDone: false,
-  shownSessions: new Set()
-};
-
-let eliminatedBannerState = {
-  active: false,
-  remaining: 0,
-  wasEliminated: false,
-  lastPos: null
 };
 
 const stageLoadingOverlay = document.createElement('div');
@@ -1320,31 +1370,6 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
   return out;
 }
 
-// ============================================================================
-// STATE & UI GAME
-// ============================================================================
-let myId = null;
-let myNameFallback = 'Player';
-let isAdminMode = false;
-let isObserverMode = false;
-let isHostMode = false;
-let fullMapView = false;
-let spectatorIndex = 0;
-let pendingJoinPayload = null;
-let ws = null;
-window.ws = null;
-let wsHeartbeatTimer = null;
-let wsReconnectTimer = null;
-let lastStateReceivedAt = Date.now();
-
-let world = { width: 4200, height: 760, startPos: 150, finishPos: 3960, trackMin: 115, trackMax: 645 };
-let serverState = null;
-let renderEntities = {};
-let renderBalls = [];
-let particles = [];
-let camera = { x: 0, y: 0, zoom: 1.1, shake: 0 };
-let animClock = 0;
-
 setBgmTrack('menu');
 
 function getVisibleWorldRect() {
@@ -1497,24 +1522,6 @@ function updatePlayerMarkerBadge(meEnt) {
   }
 }
 
-function isRound1Finished(ent) {
-  if (!ent) return false;
-  if (ent.hiddenAfterFinish) return true;
-  const isMode1 = serverState && serverState.modeIndex === 1;
-  const markedFinished = Boolean(
-    ent.finished ||
-    ent.hasFinished ||
-    ent.isFinished ||
-    ent.finishRank ||
-    ent.rank
-  );
-  if (isMode1 && markedFinished) return true;
-  if (isMode1 && typeof ent.x === 'number' && ent.x >= (world.finishPos || 3960) + 12 && ent.finished !== false) {
-    return Boolean(ent.finished || ent.hasFinished);
-  }
-  return false;
-}
-
 function getRound3CardBounds(state) {
   if (state && state.cardBounds) {
     return state.cardBounds;
@@ -1575,13 +1582,6 @@ function getSpectatorZoom() {
     return Math.max(0.54, Math.min(0.72, canvas.width / 640));
   }
   return Math.max(0.62, Math.min(0.82, canvas.height / 820));
-}
-
-function isPlayerMe(ent) {
-  if (!ent || isObserverMode || isAdminMode || ent.isObserver || ent.isAdmin) return false;
-  if (myId && ent.id === myId) return true;
-  const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver && !e.isAdmin);
-  return !ent.isBot && humans.length === 1;
 }
 
 function getSpectatableEntities() {
@@ -2328,11 +2328,35 @@ function connectSocket() {
     return;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+  const wsUrl = `${proto}//${window.location.host}/ws`;
+
+  if (roomsContainer && latestRoomsList.length === 0) {
+    roomsContainer.innerHTML = '<div>Menghubungkan ke server lobby...</div>';
+  }
+
+  try {
+    ws = new WebSocket(wsUrl);
+  } catch (err) {
+    if (roomsContainer) {
+      roomsContainer.innerHTML = `<div style="color:#FF595E;">Gagal membuat WebSocket: ${err.message}</div>`;
+    }
+    return;
+  }
+
   window.ws = ws;
   lastStateReceivedAt = Date.now();
 
+  const connectTimeout = setTimeout(() => {
+    if (ws && ws.readyState !== WebSocket.OPEN) {
+      if (roomsContainer && latestRoomsList.length === 0) {
+        roomsContainer.innerHTML = '<div style="color:#FFCA3A;">Koneksi /ws lambat atau terputus. Mencoba ulang...</div>';
+      }
+      try { ws.close(); } catch (_) {}
+    }
+  }, 6000);
+
   ws.onopen = () => {
+    clearTimeout(connectTimeout);
     lastStateReceivedAt = Date.now();
     if (joinScreen && joinScreen.classList.contains('hidden') && !myId) {
       joinScreen.classList.remove('hidden');
@@ -2341,17 +2365,19 @@ function connectSocket() {
     if (pendingJoinPayload) {
       sendWs(pendingJoinPayload);
       pendingJoinPayload = null;
+      return;
+    }
+
+    const saved = loadActiveSession();
+    if (saved && saved.roomCode && !myId) {
+      sendWs({
+        type: 'reconnect_room',
+        roomCode: saved.roomCode,
+        name: saved.name,
+        isAdmin: saved.isAdmin,
+        isObserver: saved.isObserver
+      });
     } else {
-      const saved = loadActiveSession();
-      if (saved && saved.roomCode && !myId) {
-        sendWs({
-          type: 'reconnect_room',
-          roomCode: saved.roomCode,
-          name: saved.name,
-          isAdmin: saved.isAdmin,
-          isObserver: saved.isObserver
-        });
-      }
       sendWs({ type: 'list_rooms' });
     }
   };
@@ -2457,12 +2483,15 @@ function connectSocket() {
   };
 
   ws.onerror = () => {
-    try {
-      ws.close();
-    } catch (_) {}
+    clearTimeout(connectTimeout);
+    if (roomsContainer && latestRoomsList.length === 0) {
+      roomsContainer.innerHTML = '<div style="color:#FF595E;">Koneksi WebSocket (/ws) gagal. Mencoba menghubungkan ulang...</div>';
+    }
+    try { ws.close(); } catch (_) {}
   };
 
   ws.onclose = () => {
+    clearTimeout(connectTimeout);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     wsReconnectTimer = setTimeout(connectSocket, 900);
   };
@@ -2858,9 +2887,6 @@ if (dashBtnEl) {
   });
 }
 
-// ============================================================================
-// ANALOG ARAH SENTUH FIXED DI POJOK KIRI BAWAH (SIMETRIS DENGAN TOMBOL KANAN)
-// ============================================================================
 function updateAnalogDirection(dx, dy) {
   if (!shouldShowOnScreenControls()) {
     clearAllInputs();
@@ -3655,7 +3681,6 @@ function updateAndDrawParticles(dt) {
   ctx.restore();
 }
 
-let lastTime = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
