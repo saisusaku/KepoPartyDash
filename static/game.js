@@ -2352,12 +2352,12 @@ function buildJoinPayload(actionType, extra = {}) {
     showMenuNotice('');
   }
 
-  // Host / Player biasa tetap masuk sebagai Player aktif (bukan Admin/Observer)
   return {
     type: actionType,
     name: nameVal,
     isAdmin: false,
     isObserver: false,
+    forcePlayer: true,
     maxParticipants: MAX_PARTICIPANTS,
     botCount: desiredLobbyBotCount,
     ...extra,
@@ -2504,12 +2504,14 @@ function connectSocket() {
 
     const saved = loadActiveSession();
     if (saved && saved.roomCode && !myId) {
+      const savedIsAdmin = Boolean(saved.isAdmin && isAdminSelectionActive());
       sendWs({
         type: 'reconnect_room',
         roomCode: saved.roomCode,
         name: saved.name,
-        isAdmin: saved.isAdmin,
-        isObserver: saved.isObserver
+        isAdmin: savedIsAdmin,
+        isObserver: savedIsAdmin,
+        forcePlayer: !savedIsAdmin
       });
     } else {
       sendWs({ type: 'list_rooms' });
@@ -2562,8 +2564,9 @@ function connectSocket() {
       showMenuNotice(msg.message || 'Gagal masuk room. Silakan periksa nama atau kode room.');
     } else if (msg.type === 'joined') {
       myId = msg.id;
-      isAdminMode = Boolean(msg.isAdmin);
-      isObserverMode = Boolean(msg.isObserver || msg.isAdmin);
+      const requestedAdmin = isAdminSelectionActive();
+      isAdminMode = requestedAdmin ? Boolean(msg.isAdmin) : false;
+      isObserverMode = isAdminMode;
       isHostMode = Boolean(msg.isHost);
       if (msg.name) {
         myNameFallback = msg.name;
