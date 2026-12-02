@@ -141,22 +141,25 @@ function clearActiveSession() {
 }
 
 // ============================================================================
-// ANALOG STATE & LAYOUT KONTROLER MOBA (KIRI BAWAH & KANAN BAWAH)
+// ANALOG STATE & LAYOUT KONTROLER SIMETRIS (KIRI BAWAH & KANAN BAWAH)
 // ============================================================================
+const CONTROLLER_SIDE_MARGIN = 92;
+const CONTROLLER_BOTTOM_MARGIN = 92;
+
 const analogState = {
   active: false,
   touchId: null,
-  originX: 84,
+  originX: CONTROLLER_SIDE_MARGIN,
   originY: 0,
-  knobX: 84,
+  knobX: CONTROLLER_SIDE_MARGIN,
   knobY: 0,
-  maxRadius: 52
+  maxRadius: 54
 };
 
 function syncAnalogAnchor() {
   if (!canvas) return;
-  analogState.originX = 84;
-  analogState.originY = Math.max(140, (canvas.height || 600) - 84);
+  analogState.originX = CONTROLLER_SIDE_MARGIN;
+  analogState.originY = Math.max(150, (canvas.height || 600) - CONTROLLER_BOTTOM_MARGIN);
   if (!analogState.active) {
     analogState.knobX = analogState.originX;
     analogState.knobY = analogState.originY;
@@ -166,35 +169,44 @@ function syncAnalogAnchor() {
 function applyMobaControllerLayout() {
   if (!mobileControls) return;
 
+  // Titik pusat tombol utama (PUKUL) dibuat simetris dengan pusat analog di kiri:
+  // Kiri: centerX = 92px, centerY = H - 92px
+  // Kanan: centerX = W - 92px, centerY = H - 92px
+  // Container 164x164 ditempatkan di right: 10px, bottom: 10px -> pusatnya tepat di (W - 92px, H - 92px)
+  const boxSize = 164;
+  const edgeOffset = Math.max(8, CONTROLLER_SIDE_MARGIN - boxSize * 0.5); // 10px
+  const bottomOffset = Math.max(8, CONTROLLER_BOTTOM_MARGIN - boxSize * 0.5); // 10px
+
   mobileControls.style.cssText = `
     position: fixed;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
-    right: calc(env(safe-area-inset-right, 0px) + 16px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + ${bottomOffset}px);
+    right: calc(env(safe-area-inset-right, 0px) + ${edgeOffset}px);
     top: auto;
     left: auto;
-    width: 158px;
-    height: 146px;
-    z-index: 42;
+    width: ${boxSize}px;
+    height: ${boxSize}px;
+    z-index: 32;
     pointer-events: none;
     background: transparent;
     border: none;
     box-shadow: none;
   `;
 
+  // PUKUL: tepat di pusat simetris kanan bawah (center = 82px, 82px dalam box 164x164)
   if (punchBtnEl) {
     punchBtnEl.classList.remove('hidden');
     punchBtnEl.textContent = 'PUKUL';
     punchBtnEl.style.cssText = `
       position: absolute;
-      right: 0;
-      bottom: 0;
-      width: 76px;
-      height: 76px;
+      right: 45px;
+      bottom: 45px;
+      width: 74px;
+      height: 74px;
       border-radius: 50%;
       border: 3.5px solid #1D2D44;
       background: radial-gradient(circle at 32% 30%, #FF8FA3, #FF595E 72%);
       color: #FFFFFF;
-      font: 900 13px/1 'Segoe UI', sans-serif;
+      font: 900 12.5px/1 'Segoe UI', sans-serif;
       letter-spacing: 0.4px;
       box-shadow: 0 5px 0 #1D2D44, 0 8px 18px rgba(0, 0, 0, 0.35);
       display: flex;
@@ -206,13 +218,14 @@ function applyMobaControllerLayout() {
     `;
   }
 
+  // LOMPAT: simetris di atas-kanan tombol PUKUL
   if (jumpBtnEl) {
     jumpBtnEl.classList.remove('hidden');
     jumpBtnEl.textContent = 'LOMPAT';
     jumpBtnEl.style.cssText = `
       position: absolute;
-      right: 16px;
-      top: 0;
+      right: 6px;
+      top: 6px;
       width: 52px;
       height: 52px;
       border-radius: 50%;
@@ -230,13 +243,14 @@ function applyMobaControllerLayout() {
     `;
   }
 
+  // DASH: simetris di kiri-bawah tombol PUKUL (membentuk busur seimbang)
   if (dashBtnEl) {
     dashBtnEl.classList.remove('hidden');
     dashBtnEl.textContent = 'DASH';
     dashBtnEl.style.cssText = `
       position: absolute;
-      left: 16px;
-      bottom: 14px;
+      left: 6px;
+      bottom: 6px;
       width: 52px;
       height: 52px;
       border-radius: 50%;
@@ -255,6 +269,37 @@ function applyMobaControllerLayout() {
   }
 }
 
+function shouldShowOnScreenControls() {
+  if (!myId || !serverState) return false;
+  if (isObserverMode || isAdminMode) return false;
+  if (isStageLoadingActive()) return false;
+  // Sembunyikan analog & tombol saat tampilan skor/podium atau di lobby
+  if (serverState.phase === 'PODIUM' || serverState.phase === 'LOBBY') return false;
+
+  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
+  const isElim = Boolean((meEnt && meEnt.eliminated) || serverState.myEliminated);
+  if (isElim || isRound1Finished(meEnt)) return false;
+
+  return true;
+}
+
+function syncMobileControlsVisibility() {
+  if (!mobileControls) return;
+  if (shouldShowOnScreenControls()) {
+    mobileControls.classList.remove('hidden');
+    mobileControls.style.display = 'block';
+    applyMobaControllerLayout();
+  } else {
+    mobileControls.classList.add('hidden');
+    mobileControls.style.display = 'none';
+    if (analogState.active) {
+      analogState.active = false;
+      analogState.touchId = null;
+      syncAnalogAnchor();
+    }
+  }
+}
+
 function resizeCanvas() {
   const vv = window.visualViewport;
   const w = vv ? Math.round(vv.width) : window.innerWidth;
@@ -263,6 +308,7 @@ function resizeCanvas() {
   canvas.height = h || window.innerHeight || 600;
   syncAnalogAnchor();
   applyMobaControllerLayout();
+  syncMobileControlsVisibility();
 }
 window.addEventListener('resize', resizeCanvas);
 window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 80));
@@ -758,7 +804,8 @@ let stageLoadingState = {
 let eliminatedBannerState = {
   active: false,
   remaining: 0,
-  wasEliminated: false
+  wasEliminated: false,
+  lastPos: null
 };
 
 const stageLoadingOverlay = document.createElement('div');
@@ -941,7 +988,6 @@ function triggerStageLoadingIfNeeded(state) {
 
   preloadStageAssets(stageNum);
 
-  // Jika ronde sudah aktif berjalan (mis. saat reconnect/pindah tab/masuk di tengah jalan), langsung masuk tanpa menahan 10s
   if (
     state.phase !== 'STAGE_LOADING' ||
     (isAppInBackground() && state.phase === 'PLAYING') ||
@@ -966,6 +1012,7 @@ function triggerStageLoadingIfNeeded(state) {
   eliminatedBannerState.active = false;
   eliminatedBannerState.remaining = 0;
   eliminatedBannerState.wasEliminated = false;
+  eliminatedBannerState.lastPos = null;
   eliminatedBigBanner.style.display = 'none';
 
   if (typeof clearAllInputs === 'function') {
@@ -1042,19 +1089,27 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     stageLoadingOverlay.style.display = 'none';
   }
 
+  if (meEnt && !meEnt.eliminated) {
+    eliminatedBannerState.lastPos = {
+      x: meEnt.rx ?? meEnt.x,
+      y: meEnt.ry ?? meEnt.y
+    };
+  }
+
   const isAdminObserver = Boolean(isObserverMode || isAdminMode || (meEnt && (meEnt.isObserver || meEnt.isAdmin)));
   const isNowEliminated = Boolean(
     !isAdminObserver &&
     !stageLoadingState.active &&
     serverState &&
     serverState.phase === 'PLAYING' &&
-    meEnt &&
-    meEnt.eliminated
+    ((meEnt && meEnt.eliminated) || serverState.myEliminated || serverState.justEliminated)
   );
 
   if (isNowEliminated && !eliminatedBannerState.wasEliminated) {
     eliminatedBannerState.active = true;
     eliminatedBannerState.remaining = ELIMINATED_BANNER_DURATION_SEC;
+    clearAllInputs();
+    sendInput();
   }
   eliminatedBannerState.wasEliminated = isNowEliminated;
 
@@ -1408,6 +1463,7 @@ function returnToMainMenu() {
   stageLoadingOverlay.style.display = 'none';
   eliminatedBannerState.active = false;
   eliminatedBannerState.wasEliminated = false;
+  eliminatedBannerState.lastPos = null;
   eliminatedBigBanner.style.display = 'none';
   if (podiumOverlay) podiumOverlay.classList.add('hidden');
   if (lobbyOverlay) lobbyOverlay.classList.add('hidden');
@@ -1419,7 +1475,7 @@ function returnToMainMenu() {
     dashBarWrap.classList.add('hidden');
     dashBarWrap.style.display = 'none';
   }
-  if (mobileControls) mobileControls.classList.add('hidden');
+  syncMobileControlsVisibility();
   playerMarkerBadge.style.display = 'none';
   if (joinScreen) joinScreen.classList.remove('hidden');
   syncAdminInputState();
@@ -1452,7 +1508,7 @@ document.body.appendChild(playerMarkerBadge);
 function updatePlayerMarkerBadge(meEnt) {
   const txtEl = document.getElementById('player-marker-text');
   if (!txtEl) return;
-  if (!myId) {
+  if (!myId || (serverState && serverState.phase === 'PODIUM')) {
     playerMarkerBadge.style.display = 'none';
     return;
   }
@@ -1461,16 +1517,17 @@ function updatePlayerMarkerBadge(meEnt) {
     txtEl.textContent = `ADMIN: ${myNameFallback} (PENGAWAS · BUKAN PLAYER · M = FULL MAP)`;
     return;
   }
+  const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
   if (meEnt) {
     playerMarkerBadge.style.display = 'flex';
-    const elimTag = meEnt.eliminated ? ' · TERELIMINASI' : '';
+    const elimTag = isSelfElim ? ' · TERELIMINASI' : '';
     const finTag = isRound1Finished(meEnt) ? ' · FINISH (MENGHILANG)' : '';
     const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
     const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
     txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
   } else {
     playerMarkerBadge.style.display = 'flex';
-    txtEl.textContent = `KAMU: ${myNameFallback}`;
+    txtEl.textContent = isSelfElim ? `KAMU: ${myNameFallback} · TERELIMINASI` : `KAMU: ${myNameFallback}`;
   }
 }
 
@@ -2111,7 +2168,7 @@ function sendWs(obj) {
 function sendInput() {
   if (!myId || isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearAllInputs();
     sendWs({ type: 'input', ...input });
     return;
@@ -2122,7 +2179,7 @@ function sendInput() {
 function applyDirectionalKey(dir, pressed) {
   if (isObserverMode || isAdminMode) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive()) {
+  if (isRound1Finished(meEnt) || isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearDirectionalInputs();
     return;
   }
@@ -2227,7 +2284,6 @@ function startWsHeartbeat() {
     if (!ws) return;
     if (ws.readyState === WebSocket.OPEN) {
       sendWs({ type: 'ping' });
-      // Jika sudah kembali ke foreground tapi tidak menerima state > 4 detik, paksa sambung ulang
       if (!isAppInBackground() && myId && Date.now() - lastStateReceivedAt > 4000) {
         forceReconnectSocket();
       }
@@ -2312,7 +2368,7 @@ function connectSocket() {
       if (lobbyOverlay) lobbyOverlay.classList.add('hidden');
       if (joinScreen) joinScreen.classList.remove('hidden');
       if (hud) hud.classList.add('hidden');
-      if (mobileControls) mobileControls.classList.add('hidden');
+      syncMobileControlsVisibility();
       playerMarkerBadge.style.display = 'none';
       showMenuNotice(msg.message || 'Sesi room sebelumnya sudah berakhir.');
       sendWs({ type: 'list_rooms' });
@@ -2352,6 +2408,7 @@ function connectSocket() {
       stageLoadingOverlay.style.display = 'none';
       eliminatedBannerState.active = false;
       eliminatedBannerState.wasEliminated = false;
+      eliminatedBannerState.lastPos = null;
       eliminatedBigBanner.style.display = 'none';
 
       preloadStageAssets(1);
@@ -2367,14 +2424,7 @@ function connectSocket() {
         dashBarWrap.style.display = 'none';
       }
 
-      if (mobileControls) {
-        if (isObserverMode || isAdminMode) {
-          mobileControls.classList.add('hidden');
-        } else {
-          mobileControls.classList.remove('hidden');
-          applyMobaControllerLayout();
-        }
-      }
+      syncMobileControlsVisibility();
 
       if (fullmapBtn) {
         if (isAdminMode || isObserverMode) {
@@ -2670,6 +2720,8 @@ function handleState(state) {
   for (const id of Object.keys(renderEntities)) {
     if (!activeIds.has(id)) delete renderEntities[id];
   }
+
+  syncMobileControlsVisibility();
 }
 
 function triggerPunchVisual() {
@@ -2692,18 +2744,16 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (isStageLoadingActive()) {
+  if (isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearAllInputs();
     return;
   }
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isObserverMode || isAdminMode || (meEnt && (meEnt.eliminated || isRound1Finished(meEnt)))) {
+  const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
+  if (isObserverMode || isAdminMode || isSelfElim || isRound1Finished(meEnt)) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
-  }
-
-  if (isObserverMode || isAdminMode || isRound1Finished(meEnt)) {
     clearAllInputs();
     return;
   }
@@ -2742,8 +2792,7 @@ window.addEventListener('keyup', (e) => {
 
 function handlePunchPress(e) {
   if (e) e.preventDefault();
-  const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+  if (!shouldShowOnScreenControls()) return;
   input.punch = true;
   triggerPunchVisual();
   sendInput();
@@ -2766,8 +2815,7 @@ if (punchBtnEl) {
 if (jumpBtnEl) {
   jumpBtnEl.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
-    if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+    if (!shouldShowOnScreenControls()) return;
     input.jump = true;
     sendInput();
   }, { passive: false });
@@ -2784,8 +2832,7 @@ if (jumpBtnEl) {
 if (dashBtnEl) {
   dashBtnEl.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    const meEnt = Object.values(renderEntities).find(ent => isPlayerMe(ent));
-    if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) return;
+    if (!shouldShowOnScreenControls()) return;
     input.dash = true;
     sendInput();
   }, { passive: false });
@@ -2800,11 +2847,10 @@ if (dashBtnEl) {
 }
 
 // ============================================================================
-// ANALOG ARAH SENTUH FIXED DI POJOK KIRI BAWAH
+// ANALOG ARAH SENTUH FIXED DI POJOK KIRI BAWAH (SIMETRIS DENGAN TOMBOL KANAN)
 // ============================================================================
 function updateAnalogDirection(dx, dy) {
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt) || isStageLoadingActive() || isObserverMode || isAdminMode) {
+  if (!shouldShowOnScreenControls()) {
     clearAllInputs();
     sendInput();
     return;
@@ -2842,9 +2888,7 @@ function applyAnalogTouchPoint(clientX, clientY) {
 }
 
 canvas.addEventListener('touchstart', (e) => {
-  if (!myId || analogState.active || isStageLoadingActive() || isObserverMode || isAdminMode) return;
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) return;
+  if (analogState.active || !shouldShowOnScreenControls()) return;
 
   syncAnalogAnchor();
   for (const t of e.changedTouches) {
@@ -2888,9 +2932,7 @@ canvas.addEventListener('touchend', releaseAnalog);
 canvas.addEventListener('touchcancel', releaseAnalog);
 
 function drawTouchAnalog() {
-  if (!myId || isStageLoadingActive() || isObserverMode || isAdminMode) return;
-  const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
-  if (isRound1Finished(meEnt)) return;
+  if (!shouldShowOnScreenControls()) return;
 
   const showHint = ('ontouchstart' in window) || canvas.width <= 960;
   if (!showHint && !analogState.active) return;
@@ -3645,8 +3687,10 @@ function loop(now) {
 
   updatePlayerMarkerBadge(me);
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
+  syncMobileControlsVisibility();
 
-  const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || (me && (me.eliminated || isRound1Finished(me))));
+  const isSelfEliminated = Boolean((me && me.eliminated) || (serverState && serverState.myEliminated));
+  const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || isSelfEliminated || (me && isRound1Finished(me)));
   const specTargets = getSpectatableEntities();
   const isSpectatingOpponents = Boolean(
     !isStageLoadingActive() &&
@@ -3693,11 +3737,13 @@ function loop(now) {
       camera.y += (targetCamY - camera.y) * Math.min(1, dt * 9);
     } else {
       if (spectatorBar) spectatorBar.classList.add('hidden');
-      const followEnt = (me && !me.eliminated && !isRound1Finished(me))
-        ? me
-        : (holdingEliminatedBanner && me ? me : specTargets[0]);
-      if (followEnt) {
-        const mPos = toViewPos(followEnt.rx ?? followEnt.x, followEnt.ry ?? followEnt.y);
+      const followPos = (me && !me.eliminated && !isRound1Finished(me))
+        ? { x: me.rx ?? me.x, y: me.ry ?? me.y }
+        : (holdingEliminatedBanner
+          ? (me ? { x: me.rx ?? me.x, y: me.ry ?? me.y } : eliminatedBannerState.lastPos)
+          : (specTargets[0] ? { x: specTargets[0].rx ?? specTargets[0].x, y: specTargets[0].ry ?? specTargets[0].y } : null));
+      if (followPos) {
+        const mPos = toViewPos(followPos.x, followPos.y);
         const targetCamX = maxCamX > 0 ? Math.max(0, Math.min(maxCamX, mPos.vx - viewW * 0.45)) : -(viewW - bounds.w) * 0.5;
         const targetCamY = maxCamY > 0 ? Math.max(0, Math.min(maxCamY, mPos.vy - viewH * 0.52)) : -(viewH - bounds.h) * 0.5;
         camera.x += (targetCamX - camera.x) * Math.min(1, dt * 10);
