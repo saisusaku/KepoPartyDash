@@ -24,6 +24,7 @@ COUNTDOWN_DURATION = 3.0
 TICK_RATE = 20
 DT = 1.0 / TICK_RATE
 MAX_PARTICIPANTS = 30
+MAX_BOTS = 30
 MAX_ENTITIES = MAX_PARTICIPANTS
 MIN_ONLINE_PLAYERS = 1
 
@@ -191,6 +192,16 @@ def get_stage4_current_radius(r: "GameRoom") -> float:
     return max(STAGE4_ARENA["minRadius"], STAGE4_ARENA["maxRadius"] * ratio)
 
 
+def parse_requested_admin(msg: dict, raw_name: str) -> bool:
+    if bool(msg.get("forcePlayer", False)):
+        return False
+    if "joinAsAdmin" in msg:
+        return bool(msg.get("joinAsAdmin"))
+    if "isAdmin" in msg or "isObserver" in msg:
+        return bool(msg.get("isAdmin", False)) or bool(msg.get("isObserver", False))
+    return raw_name.strip().lower().startswith("admin")
+
+
 class GameRoom:
     def __init__(
         self,
@@ -198,13 +209,13 @@ class GameRoom:
         room_name: str,
         is_bot_mode: bool = False,
         host_id: str | None = None,
-        desired_bot_count: int = 8,
+        desired_bot_count: int = 0,
     ) -> None:
         self.room_code = room_code
         self.room_name = room_name
         self.is_bot_mode = is_bot_mode
         self.host_id: str | None = host_id
-        self.desired_bot_count: int = max(0, min(MAX_PARTICIPANTS, int(desired_bot_count)))
+        self.desired_bot_count: int = max(0, min(MAX_BOTS, MAX_PARTICIPANTS, int(desired_bot_count)))
         self.clients: Dict[str, WebSocket] = {}
         self.players: Dict[str, dict] = {}
         self.bots: List[dict] = []
@@ -255,7 +266,7 @@ class GameRoom:
 
     def set_desired_bot_count(self, raw_count: int, carry_scores: bool = False) -> int:
         human_cnt = len(self.get_active_human_players())
-        max_bots = max(0, MAX_PARTICIPANTS - human_cnt)
+        max_bots = max(0, min(MAX_BOTS, MAX_PARTICIPANTS - human_cnt))
         clamped = max(0, min(max_bots, int(raw_count)))
         self.desired_bot_count = clamped
         self.sync_bots(carry_scores=carry_scores)
@@ -263,7 +274,7 @@ class GameRoom:
 
     def sync_bots(self, carry_scores: bool = True) -> None:
         human_cnt = len(self.get_active_human_players())
-        max_bots = max(0, MAX_PARTICIPANTS - human_cnt)
+        max_bots = max(0, min(MAX_BOTS, MAX_PARTICIPANTS - human_cnt))
         target_bots = max(0, min(max_bots, int(self.desired_bot_count)))
         self.desired_bot_count = target_bots
 
@@ -293,7 +304,7 @@ class GameRoom:
         is_admin: bool = False,
     ) -> tuple[str, bool]:
         if is_admin:
-            base = "Admin"
+            base = (desired_name or "Admin").strip()[:14] or "Admin"
         else:
             base = (desired_name or "Player").strip()[:14] or "Player"
 
@@ -623,9 +634,7 @@ class GameRoom:
         self.loading_session_key = f"{self.room_code}_r{self.round_number}_stage{self.mode_index}"
 
 
-rooms: Dict[str, GameRoom] = {
-    "MAIN": GameRoom("MAIN", "Lobby Utama", is_bot_mode=False, host_id=None, desired_bot_count=8),
-}
+rooms: Dict[str, GameRoom] = {}
 
 
 def get_rooms_summary() -> List[dict]:
@@ -1289,7 +1298,13 @@ async def room_loop(r: GameRoom) -> None:
             human_list = list(r.players.values())
             active_humans = r.get_active_human_players()
 
-            if r.is_bot_mode and not r.clients:
+            if not r.clients and not r.is_bot_mode:
+                if r.empty_since is None:
+                    r.empty_since = start_t
+                elif start_t - r.empty_since >= 15.0:
+                    rooms.pop(r.room_code, None)
+                    break
+            elif r.is_bot_mode and not r.clients:
                 if r.empty_since is None:
                     r.empty_since = start_t
                 elif start_t - r.empty_since >= 90.0:
@@ -1298,17 +1313,12 @@ async def room_loop(r: GameRoom) -> None:
             else:
                 r.empty_since = None
 
-            if not active_humans and not r.bots and not r.is_bot_mode:
-                if not human_list:
-                    r.phase = "LOBBY"
-                    r.host_id = None
+            if not human_list and not r.bots and not r.is_bot_mode:
+                r.phase = "LOBBY"
+                r.host_id = None
             else:
                 if not r.is_bot_mode and human_list and (not r.host_id or r.host_id not in r.players):
-                    admins = [p for p in human_list if p.get("isAdmin")]
-                    r.host_id = admins[0]["id"] if admins else human_list[0]["id"]
-                    r.players[r.host_id]["isAdmin"] = True
-                    r.players[r.host_id]["isObserver"] = True
-                    r.players[r.host_id]["eliminated"] = True
+                    r.host_id = human_list[0]["id"]
 
                 if r.phase == "LOBBY":
                     r.sync_bots(carry_scores=True)
@@ -1661,10 +1671,37 @@ def _cleanup_client_from_room(room: GameRoom | None, client_id: str) -> None:
     if room.host_id == client_id:
         rem = list(room.players.keys())
         room.host_id = rem[0] if rem else None
-        if room.host_id and room.host_id in room.players:
-            room.players[room.host_id]["isAdmin"] = True
-            room.players[room.host_id]["isObserver"] = True
     room.sync_bots(carry_scores=True)
+
+
+def _apply_player_role_in_room(
+    room: GameRoom,
+    client_id: str,
+    name: str,
+    as_admin: bool,
+    carry_score: int = 0,
+    prev_eliminated: bool = False,
+) -> dict:
+    final_admin = bool(as_admin)
+    unique_name, _ = room.make_unique_player_name(name, exclude_id=client_id, is_admin=final_admin)
+    idx = len(room.get_active_human_players())
+    ent = room.make_entity(
+        client_id,
+        unique_name,
+        False,
+        final_admin,
+        idx,
+        prev_score=carry_score,
+        prev_eliminated=prev_eliminated,
+        is_observer=final_admin,
+    )
+    if room.phase in ("COUNTDOWN", "PLAYING") and not final_admin:
+        ent["eliminated"] = False
+    room.players[client_id] = ent
+    if final_admin and room.phase == "STAGE_LOADING":
+        room.loading_ready_ids.add(client_id)
+    room.sync_bots(carry_scores=True)
+    return ent
 
 
 @app.websocket("/ws")
@@ -1689,7 +1726,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({"type": "rooms", "rooms": get_rooms_summary()})
 
             elif msg_type == "reconnect_room":
-                clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "")).upper())[:8]
+                clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "")).upper())[:12]
                 target_room = rooms.get(clean_code)
                 if not target_room:
                     await ws.send_json(
@@ -1701,11 +1738,7 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
 
                 raw_name = str(msg.get("name", "Player"))
-                is_admin = (
-                    bool(msg.get("isAdmin", False))
-                    or bool(msg.get("isObserver", False))
-                    or raw_name.strip().lower().startswith("admin")
-                )
+                is_admin = parse_requested_admin(msg, raw_name)
 
                 _cleanup_client_from_room(current_room, client_id)
                 current_room = target_room
@@ -1716,39 +1749,28 @@ async def websocket_endpoint(ws: WebSocket):
                     re.sub(r"[<>]", "", raw_name).strip()[:14]
                     or ("Admin" if is_admin else "Player")
                 )
-                unique_name, _was_adjusted = current_room.make_unique_player_name(
-                    sanitized_name,
-                    exclude_id=client_id,
-                    is_admin=is_admin,
-                )
-
-                is_host = (not current_room.is_bot_mode) and (current_room.host_id == client_id)
-                final_admin = bool(is_admin or is_host)
-                idx = len(current_room.get_active_human_players())
-
-                current_room.players[client_id] = current_room.make_entity(
+                ent = _apply_player_role_in_room(
+                    current_room,
                     client_id,
-                    unique_name,
-                    False,
-                    final_admin,
-                    idx,
-                    is_observer=final_admin,
+                    sanitized_name,
+                    as_admin=is_admin,
                 )
                 current_room.clients[client_id] = ws
-                current_room.sync_bots(carry_scores=True)
                 if current_room.phase == "STAGE_LOADING":
                     current_room.loading_ready_ids.add(client_id)
+
+                is_host = (not current_room.is_bot_mode) and (current_room.host_id == client_id)
 
                 await ws.send_json(
                     {
                         "type": "joined",
                         "id": client_id,
-                        "name": unique_name,
+                        "name": ent["name"],
                         "roomCode": current_room.room_code,
                         "roomName": current_room.room_name,
                         "isBotMode": current_room.is_bot_mode,
-                        "isAdmin": final_admin,
-                        "isObserver": final_admin,
+                        "isAdmin": is_admin,
+                        "isObserver": is_admin,
                         "isHost": is_host,
                         "isReconnect": True,
                         "world": WORLD,
@@ -1757,23 +1779,19 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg_type in ("create_and_join", "join"):
                 raw_name = str(msg.get("name", ""))
-                is_admin = (
-                    bool(msg.get("isAdmin", False))
-                    or bool(msg.get("isObserver", False))
-                    or raw_name.strip().lower().startswith("admin")
-                )
+                is_admin = parse_requested_admin(msg, raw_name)
                 req_bot_count = msg.get("botCount")
+                raw_code = str(msg.get("roomCode", "")).upper()
+                clean_code = re.sub(r"[^A-Z0-9]", "", raw_code)[:12]
 
                 if msg_type == "create_and_join":
-                    raw_code = str(msg.get("roomCode", "")).upper()
-                    clean_code = re.sub(r"[^A-Z0-9]", "", raw_code)[:8]
                     if not clean_code:
                         clean_code = "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k=5))
                     room_title = (
-                        re.sub(r"[<>]", "", str(msg.get("roomName", f"Lobby {clean_code}"))).strip()[:20]
-                        or f"Lobby {clean_code}"
+                        re.sub(r"[<>]", "", str(msg.get("roomName", "") or clean_code)).strip()[:20]
+                        or clean_code
                     )
-                    init_bots = int(req_bot_count) if req_bot_count is not None else 8
+                    init_bots = max(0, min(MAX_BOTS, int(req_bot_count))) if req_bot_count is not None else 0
                     new_r = GameRoom(
                         clean_code,
                         room_title,
@@ -1784,18 +1802,28 @@ async def websocket_endpoint(ws: WebSocket):
                     rooms[clean_code] = new_r
                     asyncio.create_task(room_loop(new_r))
                 else:
-                    clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "MAIN")).upper())[:8] or "MAIN"
-                    if clean_code not in rooms or rooms[clean_code].is_bot_mode:
-                        init_bots = int(req_bot_count) if req_bot_count is not None else 8
-                        new_r = GameRoom(
-                            clean_code,
-                            f"Lobby {clean_code}",
-                            is_bot_mode=False,
-                            host_id=client_id,
-                            desired_bot_count=init_bots,
+                    matched_room = None
+                    if clean_code:
+                        if clean_code in rooms and not rooms[clean_code].is_bot_mode:
+                            matched_room = rooms[clean_code]
+                        else:
+                            for r_obj in rooms.values():
+                                if r_obj.is_bot_mode:
+                                    continue
+                                norm_name = re.sub(r"[^A-Z0-9]", "", str(r_obj.room_name or "").upper())[:12]
+                                if norm_name == clean_code:
+                                    matched_room = r_obj
+                                    break
+
+                    if not matched_room:
+                        await ws.send_json(
+                            {
+                                "type": "room_not_found",
+                                "message": f'Room "{raw_code.strip() or clean_code}" tidak ditemukan.',
+                            }
                         )
-                        rooms[clean_code] = new_r
-                        asyncio.create_task(room_loop(new_r))
+                        continue
+                    clean_code = matched_room.room_code
 
                 _cleanup_client_from_room(current_room, client_id)
                 current_room = rooms[clean_code]
@@ -1803,41 +1831,61 @@ async def websocket_endpoint(ws: WebSocket):
                     current_room.host_id = client_id
 
                 sanitized_name = re.sub(r"[<>]", "", raw_name).strip()[:14] or ("Admin" if is_admin else "Player")
-                unique_name, _was_adjusted = current_room.make_unique_player_name(
-                    sanitized_name,
-                    exclude_id=client_id,
-                    is_admin=is_admin,
-                )
-
-                is_host = current_room.host_id == client_id
-                final_admin = bool(is_admin or is_host)
-
-                idx = len(current_room.get_active_human_players())
-                current_room.players[client_id] = current_room.make_entity(
+                ent = _apply_player_role_in_room(
+                    current_room,
                     client_id,
-                    unique_name,
-                    False,
-                    final_admin,
-                    idx,
-                    is_observer=final_admin,
+                    sanitized_name,
+                    as_admin=is_admin,
                 )
                 current_room.clients[client_id] = ws
-                current_room.sync_bots(carry_scores=True)
+                is_host = current_room.host_id == client_id
 
                 await ws.send_json(
                     {
                         "type": "joined",
                         "id": client_id,
-                        "name": unique_name,
+                        "name": ent["name"],
                         "roomCode": current_room.room_code,
                         "roomName": current_room.room_name,
                         "isBotMode": False,
-                        "isAdmin": final_admin,
-                        "isObserver": final_admin,
+                        "isAdmin": is_admin,
+                        "isObserver": is_admin,
                         "isHost": is_host,
                         "world": WORLD,
                     }
                 )
+
+            elif msg_type == "set_role" and current_room:
+                p = current_room.players.get(client_id)
+                if p:
+                    new_admin = bool(msg.get("isAdmin", False)) or bool(msg.get("isObserver", False))
+                    old_score = int(p.get("score", 0))
+                    old_elim = bool(p.get("eliminated", False))
+                    old_name = str(p.get("name", "Player"))
+                    if not new_admin and old_name.strip().lower().startswith("admin"):
+                        old_name = "Player"
+                    ent = _apply_player_role_in_room(
+                        current_room,
+                        client_id,
+                        old_name,
+                        as_admin=new_admin,
+                        carry_score=old_score,
+                        prev_eliminated=old_elim,
+                    )
+                    await ws.send_json(
+                        {
+                            "type": "joined",
+                            "id": client_id,
+                            "name": ent["name"],
+                            "roomCode": current_room.room_code,
+                            "roomName": current_room.room_name,
+                            "isBotMode": current_room.is_bot_mode,
+                            "isAdmin": new_admin,
+                            "isObserver": new_admin,
+                            "isHost": current_room.host_id == client_id,
+                            "world": WORLD,
+                        }
+                    )
 
             elif msg_type == "set_bot_count" and current_room:
                 p = current_room.players.get(client_id)
@@ -1858,6 +1906,17 @@ async def websocket_endpoint(ws: WebSocket):
                     except (TypeError, ValueError):
                         pass
 
+                if is_authorized and p and ("joinAsAdmin" in msg or "isAdmin" in msg or "isObserver" in msg):
+                    req_adm = parse_requested_admin(msg, str(p.get("name", "Player")))
+                    _apply_player_role_in_room(
+                        current_room,
+                        client_id,
+                        str(p.get("name", "Player")),
+                        as_admin=req_adm,
+                        carry_score=int(p.get("score", 0)),
+                        prev_eliminated=bool(p.get("eliminated", False)),
+                    )
+
                 human_cnt = len(current_room.get_active_human_players())
                 total_participants = human_cnt + len(current_room.bots)
                 if is_authorized and current_room.phase == "LOBBY" and total_participants >= MIN_ONLINE_PLAYERS:
@@ -1877,6 +1936,14 @@ async def websocket_endpoint(ws: WebSocket):
                 ):
                     current_room.loading_ready_ids.add(client_id)
 
+            elif msg_type == "leave_game" and current_room:
+                p = current_room.players.get(client_id)
+                if p and bool(msg.get("autoEliminate", False)):
+                    eliminate_entity(current_room, p, None)
+                _cleanup_client_from_room(current_room, client_id)
+                current_room = None
+                await ws.send_json({"type": "left_to_menu", "rooms": get_rooms_summary()})
+
             elif msg_type == "leave_to_menu" and current_room:
                 _cleanup_client_from_room(current_room, client_id)
                 current_room = None
@@ -1892,6 +1959,9 @@ async def websocket_endpoint(ws: WebSocket):
                     and current_room.phase != "STAGE_LOADING"
                     and not is_hidden_after_finish(current_room, p)
                 ):
+                    if bool(msg.get("selfEliminate", False)) or bool(msg.get("eliminated", False)):
+                        eliminate_entity(current_room, p, None)
+                        continue
                     p["input"]["up"] = bool(msg.get("up", False))
                     p["input"]["down"] = bool(msg.get("down", False))
                     p["input"]["left"] = bool(msg.get("left", False))
