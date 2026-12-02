@@ -1423,6 +1423,61 @@ function syncOnlinePanelVisibility(state = serverState) {
   }
 }
 
+// ============================================================================
+// TOMBOL LEAVE GAME (OTOMATIS ELIMINATED) & KEMBALI KE MENU UTAMA
+// ============================================================================
+function eliminateAndLeaveToMainMenu() {
+  const wasPlayingMatch = Boolean(
+    myId &&
+    !isPrivilegedView() &&
+    serverState &&
+    serverState.phase !== 'LOBBY' &&
+    serverState.phase !== 'PODIUM'
+  );
+
+  // 1. Hentikan seluruh input & kontroler sebelum keluar
+  if (typeof clearAllInputs === 'function') {
+    clearAllInputs();
+  }
+  if (typeof analogState !== 'undefined') {
+    analogState.active = false;
+    analogState.touchId = null;
+    if (typeof syncAnalogAnchor === 'function') syncAnalogAnchor();
+  }
+
+  // 2. Tandai karakter sendiri sebagai eliminated secara lokal & kirim status eliminated + leave_game ke server
+  if (myId && renderEntities[myId]) {
+    renderEntities[myId].eliminated = true;
+    renderEntities[myId].vx = 0;
+    renderEntities[myId].vy = 0;
+  }
+  if (serverState) {
+    serverState.myEliminated = true;
+    serverState.justEliminated = wasPlayingMatch;
+  }
+
+  if (wasPlayingMatch) {
+    sendWs({
+      type: 'input',
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      jump: false,
+      dash: false,
+      punch: false,
+      eliminated: true,
+      selfEliminate: true
+    });
+    sendWs({ type: 'leave_game', autoEliminate: true });
+  } else {
+    sendWs({ type: 'leave_game', autoEliminate: false });
+  }
+
+  // 3. Reset state & kembali ke Menu Utama
+  returnToMainMenu();
+}
+
 const backToMenuBtn = document.createElement('button');
 backToMenuBtn.id = 'back-to-menu-btn';
 backToMenuBtn.type = 'button';
@@ -1440,8 +1495,51 @@ backToMenuBtn.style.cssText = `
   box-shadow: 0 4px 0 #1D2D44;
 `;
 backToMenuBtn.addEventListener('click', () => {
-  returnToMainMenu();
+  eliminateAndLeaveToMainMenu();
 });
+
+const leaveGameFloatingBtn = document.createElement('button');
+leaveGameFloatingBtn.id = 'leave-game-menu-btn';
+leaveGameFloatingBtn.type = 'button';
+leaveGameFloatingBtn.textContent = 'LEAVE · MENU';
+leaveGameFloatingBtn.title = 'Eliminated otomatis & kembali ke Menu Utama';
+leaveGameFloatingBtn.style.cssText = `
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 65;
+  display: none;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 2.5px solid #1D2D44;
+  background: #FF595E;
+  color: #FFFFFF;
+  font: 900 11.5px/1 'Segoe UI', sans-serif;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.35);
+  touch-action: manipulation;
+`;
+leaveGameFloatingBtn.addEventListener('click', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  eliminateAndLeaveToMainMenu();
+});
+document.body.appendChild(leaveGameFloatingBtn);
+
+function syncLeaveGameButton() {
+  const inSession = Boolean(myId || serverState);
+  const onPodium = Boolean(serverState && serverState.phase === 'PODIUM');
+  if (inSession && !onPodium) {
+    const isActiveMatch = Boolean(serverState && serverState.phase !== 'LOBBY' && !isPrivilegedView());
+    leaveGameFloatingBtn.textContent = isActiveMatch ? 'LEAVE GAME · MENU' : 'MENU UTAMA';
+    leaveGameFloatingBtn.style.display = 'inline-flex';
+    leaveGameFloatingBtn.style.alignItems = 'center';
+    leaveGameFloatingBtn.style.justifyContent = 'center';
+  } else {
+    leaveGameFloatingBtn.style.display = 'none';
+  }
+}
 
 function returnToMainMenu() {
   clearActiveSession();
@@ -1476,6 +1574,7 @@ function returnToMainMenu() {
     dashBarWrap.style.display = 'none';
   }
   syncMobileControlsVisibility();
+  syncLeaveGameButton();
   playerMarkerBadge.style.display = 'none';
   if (joinScreen) joinScreen.classList.remove('hidden');
   syncAdminInputState();
@@ -2448,6 +2547,7 @@ function connectSocket() {
       if (hud) hud.classList.add('hidden');
       if (joinScreen) joinScreen.classList.remove('hidden');
       syncMobileControlsVisibility();
+      syncLeaveGameButton();
       playerMarkerBadge.style.display = 'none';
       syncAdminInputState();
       sendWs({ type: 'list_rooms' });
@@ -2506,6 +2606,7 @@ function connectSocket() {
       }
 
       syncMobileControlsVisibility();
+      syncLeaveGameButton();
 
       if (fullmapBtn) {
         if (isPrivilegedView()) {
@@ -2799,6 +2900,7 @@ function handleState(state) {
   }
 
   syncMobileControlsVisibility();
+  syncLeaveGameButton();
 }
 
 function triggerPunchVisual() {
@@ -3808,6 +3910,7 @@ function loop(now) {
   updatePlayerMarkerBadge(me);
   const holdingEliminatedBanner = updateStageLoadingAndEliminated(dt, me);
   syncMobileControlsVisibility();
+  syncLeaveGameButton();
 
   const isSelfEliminated = Boolean((me && me.eliminated) || (serverState && serverState.myEliminated));
   const isDeadOrFinishedR1 = Boolean(adminLite || isSelfEliminated || (me && isRound1Finished(me)));
