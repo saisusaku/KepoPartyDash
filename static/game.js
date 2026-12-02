@@ -57,6 +57,7 @@ let eliminatedBannerState = {
   lastPos: null
 };
 
+// Hanya true untuk Admin / Observer (Host tetap main sebagai Player aktif)
 function isPrivilegedView() {
   return Boolean(isAdminMode || isObserverMode);
 }
@@ -987,7 +988,6 @@ function preloadStageAssets(stageNum) {
   const preImg = new Image();
   preImg.src = guide.screenshot;
 
-  // Lazy tinting: tidak perlu mem-render semua slot x frame sekaligus agar tidak freeze saat loading
   if (spriteBank.loaded && !isPrivilegedView()) {
     getColoredSpriteFrame('walk', 0, 0);
   }
@@ -1158,7 +1158,6 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
-// Variasi warna 100% di sisi client (2-layer source-atop + multiply agar jelas di HP)
 const PLAYER_COLOR_PALETTES = [
   { name: 'Original',  atop: null,                        multiply: null,                        badge: '#FFCA3A' },
   { name: 'Merah',     atop: 'rgba(255, 59, 68, 0.45)',   multiply: 'rgba(255, 95, 109, 0.45)',  badge: '#FF3B44' },
@@ -1358,22 +1357,18 @@ function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0) {
   out.height = baseFrame.height;
   const oCtx = out.getContext('2d');
 
-  // Gambar sprite dasar
   oCtx.drawImage(baseFrame, 0, 0);
 
-  // Layer 1: warnai area sprite yang terlihat tanpa merusak alpha
   oCtx.globalCompositeOperation = 'source-atop';
   oCtx.fillStyle = palette.atop;
   oCtx.fillRect(0, 0, out.width, out.height);
 
-  // Layer 2: perkuat warna di area terang
   if (palette.multiply) {
     oCtx.globalCompositeOperation = 'multiply';
     oCtx.fillStyle = palette.multiply;
     oCtx.fillRect(0, 0, out.width, out.height);
   }
 
-  // Kembalikan alpha asli sprite agar tepi transparan tetap bersih di semua HP
   oCtx.globalCompositeOperation = 'destination-in';
   oCtx.drawImage(baseFrame, 0, 0);
   oCtx.globalCompositeOperation = 'source-over';
@@ -1522,6 +1517,7 @@ function updatePlayerMarkerBadge(meEnt) {
     txtEl.textContent = `ADMIN: ${myNameFallback} (PENGAWAS · M = FULL MAP)`;
     return;
   }
+  const hostPrefix = isHostMode ? 'HOST · ' : '';
   const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
   if (meEnt) {
     playerMarkerBadge.style.display = 'flex';
@@ -1529,10 +1525,10 @@ function updatePlayerMarkerBadge(meEnt) {
     const finTag = isRound1Finished(meEnt) ? ' · FINISH (MENGHILANG)' : '';
     const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
     const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
-    txtEl.textContent = `KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
+    txtEl.textContent = `${hostPrefix}KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
   } else {
     playerMarkerBadge.style.display = 'flex';
-    txtEl.textContent = isSelfElim ? `KAMU: ${myNameFallback} · TERELIMINASI` : `KAMU: ${myNameFallback}`;
+    txtEl.textContent = isSelfElim ? `${hostPrefix}KAMU: ${myNameFallback} · TERELIMINASI` : `${hostPrefix}KAMU: ${myNameFallback}`;
   }
 }
 
@@ -1951,7 +1947,7 @@ function renderLobby(state) {
   const totalParticipants = humanCount + serverBotCount;
   const minReq = state.minPlayers || 1;
   const enoughParticipants = totalParticipants >= minReq;
-  const canManage = (myId === state.hostId) || isPrivilegedView();
+  const canManage = Boolean((myId && state.hostId && myId === state.hostId) || isHostMode || isPrivilegedView());
 
   const lobbySig = JSON.stringify({
     code: state.roomCode,
@@ -2257,6 +2253,7 @@ function buildJoinPayload(actionType, extra = {}) {
     showMenuNotice('');
   }
 
+  // Host / Player biasa tetap masuk sebagai Player aktif (bukan Admin/Observer)
   return {
     type: actionType,
     name: nameVal,
@@ -2439,6 +2436,9 @@ function connectSocket() {
     } else if (msg.type === 'reconnect_failed') {
       clearActiveSession();
       myId = null;
+      isAdminMode = false;
+      isObserverMode = false;
+      isHostMode = false;
       serverState = null;
       renderEntities = {};
       stageLoadingState.active = false;
@@ -2658,6 +2658,9 @@ function syncBallsState(ballsArr) {
 
 function handleState(state) {
   serverState = state;
+  if (typeof state.hostId === 'string' && myId) {
+    isHostMode = (state.hostId === myId);
+  }
   if (myId && joinScreen && !joinScreen.classList.contains('hidden')) {
     joinScreen.classList.add('hidden');
     if (hud) hud.classList.remove('hidden');
@@ -3082,7 +3085,6 @@ function applyWorldTransform() {
   ctx.translate(-camera.x, -camera.y);
 }
 
-// Cache gradient background agar tidak dibuat ulang tiap frame
 let cachedBgMode = null;
 let cachedBgW = 0;
 let cachedBgH = 0;
@@ -3135,7 +3137,6 @@ function drawArena() {
   const bounds = getViewBounds();
   const vr = getVisibleWorldRect();
 
-  // Mode Admin: lewati dekorasi gelombang & marker pinggir beranimasi agar ringan
   if (!adminLite) {
     const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
     const endGx = Math.min(bounds.w, vr.maxX);
@@ -3594,7 +3595,6 @@ function drawCharacter(ent, dt) {
   let animFps = 0;
 
   if (adminLite) {
-    // Mode Admin: potong animasi multi-frame karakter agar jauh lebih ringan
     animState = 'walk';
     animFps = 0;
   } else if (isPunching) {
