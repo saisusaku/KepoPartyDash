@@ -57,6 +57,10 @@ let eliminatedBannerState = {
   lastPos: null
 };
 
+function isPrivilegedView() {
+  return Boolean(isAdminMode || isObserverMode);
+}
+
 // Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
   let vpMeta = document.querySelector('meta[name="viewport"]');
@@ -163,7 +167,7 @@ function isStageLoadingActive() {
 }
 
 function isPlayerMe(ent) {
-  if (!ent || isObserverMode || isAdminMode || ent.isObserver || ent.isAdmin) return false;
+  if (!ent || isPrivilegedView() || ent.isObserver || ent.isAdmin) return false;
   if (myId && ent.id === myId) return true;
   const humans = Object.values(renderEntities).filter(e => !e.isBot && !e.isObserver && !e.isAdmin);
   return !ent.isBot && humans.length === 1;
@@ -251,7 +255,7 @@ function syncAnalogAnchor() {
 }
 
 function applyMobaControllerLayout() {
-  if (!mobileControls) return;
+  if (!mobileControls || isPrivilegedView()) return;
 
   const boxSize = 164;
   const edgeOffset = Math.max(8, CONTROLLER_SIDE_MARGIN - boxSize * 0.5);
@@ -348,7 +352,7 @@ function applyMobaControllerLayout() {
 
 function shouldShowOnScreenControls() {
   if (!myId || !serverState) return false;
-  if (isObserverMode || isAdminMode) return false;
+  if (isPrivilegedView()) return false;
   if (isStageLoadingActive()) return false;
   if (serverState.phase === 'PODIUM' || serverState.phase === 'LOBBY') return false;
 
@@ -383,7 +387,9 @@ function resizeCanvas() {
   canvas.width = w || window.innerWidth || 800;
   canvas.height = h || window.innerHeight || 600;
   syncAnalogAnchor();
-  applyMobaControllerLayout();
+  if (!isPrivilegedView()) {
+    applyMobaControllerLayout();
+  }
   syncMobileControlsVisibility();
 }
 window.addEventListener('resize', resizeCanvas);
@@ -392,7 +398,6 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', resizeCanvas);
 }
 resizeCanvas();
-applyMobaControllerLayout();
 
 // ============================================================================
 // MENU UTAMA SEDERHANA (NAMA & MASUK/BUAT ROOM) + JUMLAH BOT DI LOBBY
@@ -982,15 +987,9 @@ function preloadStageAssets(stageNum) {
   const preImg = new Image();
   preImg.src = guide.screenshot;
 
-  if (spriteBank.loaded) {
-    for (const hue of PLAYER_HUE_SLOTS) {
-      for (const animKey of ['walk', 'run', 'punch']) {
-        const list = spriteBank[animKey] || [];
-        for (let f = 0; f < Math.min(3, list.length); f++) {
-          getTintedSpriteFrame(animKey, f, hue);
-        }
-      }
-    }
+  // Lazy tinting: tidak perlu mem-render semua slot x frame sekaligus agar tidak freeze saat loading
+  if (spriteBank.loaded && !isPrivilegedView()) {
+    getColoredSpriteFrame('walk', 0, 0);
   }
 }
 
@@ -1112,7 +1111,7 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
     };
   }
 
-  const isAdminObserver = Boolean(isObserverMode || isAdminMode || (meEnt && (meEnt.isObserver || meEnt.isAdmin)));
+  const isAdminObserver = Boolean(isPrivilegedView() || (meEnt && (meEnt.isObserver || meEnt.isAdmin)));
   const isNowEliminated = Boolean(
     !isAdminObserver &&
     !stageLoadingState.active &&
@@ -1155,21 +1154,22 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 }
 
 // ============================================================================
-// KONFIGURASI & SLICER SPRITE SHEET (WALK / RUN / PUNCH + COLOR SHIFT)
+// KONFIGURASI & SLICER SPRITE SHEET + VARIASI WARNA CLIENT-SIDE (HP & PC AMAN)
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
-const PLAYER_HUE_SLOTS = [
-  0,
-  195,
-  115,
-  315,
-  260,
-  35,
-  160,
-  345,
-  225,
-  75
+// Variasi warna 100% di sisi client (2-layer source-atop + multiply agar jelas di HP)
+const PLAYER_COLOR_PALETTES = [
+  { name: 'Original',  atop: null,                        multiply: null,                        badge: '#FFCA3A' },
+  { name: 'Merah',     atop: 'rgba(255, 59, 68, 0.45)',   multiply: 'rgba(255, 95, 109, 0.45)',  badge: '#FF3B44' },
+  { name: 'Cyan',      atop: 'rgba(0, 229, 255, 0.42)',   multiply: 'rgba(0, 200, 255, 0.42)',   badge: '#00E5FF' },
+  { name: 'Hijau',     atop: 'rgba(76, 217, 100, 0.44)',  multiply: 'rgba(110, 231, 106, 0.42)', badge: '#4CD964' },
+  { name: 'Ungu',      atop: 'rgba(175, 82, 222, 0.46)',  multiply: 'rgba(191, 90, 242, 0.44)',  badge: '#AF52DE' },
+  { name: 'Oranye',    atop: 'rgba(255, 149, 0, 0.45)',   multiply: 'rgba(255, 159, 10, 0.44)',  badge: '#FF9500' },
+  { name: 'Pink',      atop: 'rgba(255, 45, 149, 0.44)',  multiply: 'rgba(255, 105, 180, 0.42)', badge: '#FF2D95' },
+  { name: 'Kuning',    atop: 'rgba(255, 225, 40, 0.44)',  multiply: 'rgba(255, 214, 10, 0.42)',  badge: '#FFE128' },
+  { name: 'Biru Tua',  atop: 'rgba(30, 110, 255, 0.46)',  multiply: 'rgba(50, 130, 255, 0.44)',  badge: '#1E6EFF' },
+  { name: 'Mint',      atop: 'rgba(29, 233, 182, 0.42)',  multiply: 'rgba(64, 224, 208, 0.40)',  badge: '#1DE9B6' }
 ];
 
 const DEFAULT_CARD_BOUNDS = {
@@ -1286,7 +1286,7 @@ function extractRowFrames(srcCanvas, yStart, yEnd) {
     }
     fCtx.putImageData(fImg, 0, 0);
     frames.push(frameCanvas);
-    if (frames.length >= 6) break;
+    if (frames.length >= 4) break;
   }
 
   return frames;
@@ -1311,16 +1311,6 @@ function sliceSpriteSheet(img) {
     spriteBank.run.length > 0 &&
     spriteBank.punch.length > 0;
 
-  if (spriteBank.loaded) {
-    for (const hue of PLAYER_HUE_SLOTS) {
-      for (const animKey of ['walk', 'run', 'punch']) {
-        const list = spriteBank[animKey] || [];
-        for (let f = 0; f < Math.min(3, list.length); f++) {
-          getTintedSpriteFrame(animKey, f, hue);
-        }
-      }
-    }
-  }
   renderPodium(serverState);
 }
 
@@ -1329,19 +1319,24 @@ spriteSheetImg.crossOrigin = 'anonymous';
 spriteSheetImg.onload = () => sliceSpriteSheet(spriteSheetImg);
 spriteSheetImg.src = SPRITE_SHEET_URL;
 
-function getHueShiftForEntity(ent, slotIndex = null) {
+function getColorSlotForEntity(ent, slotIndex = null) {
   if (typeof slotIndex === 'number' && slotIndex >= 0) {
-    return PLAYER_HUE_SLOTS[slotIndex % PLAYER_HUE_SLOTS.length];
+    return slotIndex % PLAYER_COLOR_PALETTES.length;
   }
-  const seedStr = String(ent.id || ent.name || '0');
+  const seedStr = String((ent && (ent.id || ent.name)) || '0');
   let hash = 0;
   for (let i = 0; i < seedStr.length; i++) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+    hash = ((hash << 5) - hash + seedStr.charCodeAt(i)) | 0;
   }
-  return PLAYER_HUE_SLOTS[hash % PLAYER_HUE_SLOTS.length];
+  return Math.abs(hash) % PLAYER_COLOR_PALETTES.length;
 }
 
-function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
+function getPaletteForSlot(slotIdx) {
+  const idx = ((Number(slotIdx) || 0) % PLAYER_COLOR_PALETTES.length + PLAYER_COLOR_PALETTES.length) % PLAYER_COLOR_PALETTES.length;
+  return PLAYER_COLOR_PALETTES[idx];
+}
+
+function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0) {
   const list = spriteBank[animType] && spriteBank[animType].length > 0
     ? spriteBank[animType]
     : (spriteBank.walk.length > 0 ? spriteBank.walk : null);
@@ -1349,11 +1344,11 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
 
   const safeIdx = ((frameIdx % list.length) + list.length) % list.length;
   const baseFrame = list[safeIdx];
-  const normHue = ((Math.round(hueDeg) % 360) + 360) % 360;
+  const palette = getPaletteForSlot(slotIdx);
 
-  if (normHue === 0) return baseFrame;
+  if (!palette || !palette.atop) return baseFrame;
 
-  const cacheKey = `${animType}_${safeIdx}_${normHue}`;
+  const cacheKey = `${animType}_${safeIdx}_slot${slotIdx}`;
   if (spriteBank.tintedCache.has(cacheKey)) {
     return spriteBank.tintedCache.get(cacheKey);
   }
@@ -1362,9 +1357,26 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
   out.width = baseFrame.width;
   out.height = baseFrame.height;
   const oCtx = out.getContext('2d');
-  oCtx.filter = `hue-rotate(${normHue}deg) saturate(1.45) contrast(1.05)`;
+
+  // Gambar sprite dasar
   oCtx.drawImage(baseFrame, 0, 0);
-  oCtx.filter = 'none';
+
+  // Layer 1: warnai area sprite yang terlihat tanpa merusak alpha
+  oCtx.globalCompositeOperation = 'source-atop';
+  oCtx.fillStyle = palette.atop;
+  oCtx.fillRect(0, 0, out.width, out.height);
+
+  // Layer 2: perkuat warna di area terang
+  if (palette.multiply) {
+    oCtx.globalCompositeOperation = 'multiply';
+    oCtx.fillStyle = palette.multiply;
+    oCtx.fillRect(0, 0, out.width, out.height);
+  }
+
+  // Kembalikan alpha asli sprite agar tepi transparan tetap bersih di semua HP
+  oCtx.globalCompositeOperation = 'destination-in';
+  oCtx.drawImage(baseFrame, 0, 0);
+  oCtx.globalCompositeOperation = 'source-over';
 
   spriteBank.tintedCache.set(cacheKey, out);
   return out;
@@ -1373,7 +1385,7 @@ function getTintedSpriteFrame(animType, frameIdx, hueDeg) {
 setBgmTrack('menu');
 
 function getVisibleWorldRect() {
-  if ((isAdminMode || isObserverMode) && fullMapView) {
+  if (isPrivilegedView() && fullMapView) {
     return {
       minX: -world.width,
       maxX: world.width * 2,
@@ -1400,7 +1412,7 @@ function canShowOnlinePanel(state = serverState) {
   if (state && typeof state.showOnlineRoster === 'boolean') {
     return state.showOnlineRoster;
   }
-  return Boolean(isAdminMode || isObserverMode);
+  return isPrivilegedView();
 }
 
 function syncOnlinePanelVisibility(state = serverState) {
@@ -1449,6 +1461,8 @@ function returnToMainMenu() {
   renderBalls = [];
   particles = [];
   fullMapView = false;
+  lastOnlineRosterSig = '';
+  lastLobbySig = '';
   stageLoadingState.active = false;
   stageLoadingState.shownSessions.clear();
   stageLoadingOverlay.style.display = 'none';
@@ -1503,7 +1517,7 @@ function updatePlayerMarkerBadge(meEnt) {
     playerMarkerBadge.style.display = 'none';
     return;
   }
-  if (isObserverMode || isAdminMode) {
+  if (isPrivilegedView()) {
     playerMarkerBadge.style.display = 'flex';
     txtEl.textContent = `ADMIN: ${myNameFallback} (PENGAWAS · M = FULL MAP)`;
     return;
@@ -1586,7 +1600,7 @@ function getSpectatorZoom() {
 
 function getSpectatableEntities() {
   const active = Object.values(renderEntities).filter(
-    e => !e.isObserver && !e.isAdmin && ((isObserverMode || isAdminMode) ? true : (!e.eliminated && !isRound1Finished(e) && !isPlayerMe(e)))
+    e => !e.isObserver && !e.isAdmin && (isPrivilegedView() ? true : (!e.eliminated && !isRound1Finished(e) && !isPlayerMe(e)))
   );
   if (active.length > 0) return active;
   return Object.values(renderEntities).filter(e => !e.isObserver && !e.isAdmin);
@@ -1841,7 +1855,7 @@ function drawCardPanels(state) {
 
 function drawFancyBasket(bk) {
   if (!isRectVisible(bk.x, bk.y, bk.r + 60, bk.r + 60)) return;
-  const pulse = Math.sin(animClock * 5) * 3;
+  const pulse = isPrivilegedView() ? 0 : Math.sin(animClock * 5) * 3;
   const r = bk.r;
 
   ctx.save();
@@ -1868,25 +1882,27 @@ function drawFancyBasket(bk) {
   ctx.lineWidth = 2.5;
   ctx.strokeRect(-18, -r - 12, 36, 18);
 
-  ctx.strokeStyle = '#F8FAFC';
-  ctx.lineWidth = 2.2;
-  const netTopY = -r + 6;
-  const netBotY = r * 0.55;
-  for (let i = -3; i <= 3; i++) {
-    const topX = i * 10;
-    const botX = i * 6.5;
-    ctx.beginPath();
-    ctx.moveTo(topX, netTopY);
-    ctx.lineTo(botX, netBotY);
-    ctx.stroke();
-  }
-  for (let row = 1; row <= 3; row++) {
-    const ry = netTopY + ((netBotY - netTopY) * row) / 3.5;
-    const halfW = 30 - row * 3.5;
-    ctx.beginPath();
-    ctx.moveTo(-halfW, ry);
-    ctx.lineTo(halfW, ry);
-    ctx.stroke();
+  if (!isPrivilegedView()) {
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = 2.2;
+    const netTopY = -r + 6;
+    const netBotY = r * 0.55;
+    for (let i = -3; i <= 3; i++) {
+      const topX = i * 10;
+      const botX = i * 6.5;
+      ctx.beginPath();
+      ctx.moveTo(topX, netTopY);
+      ctx.lineTo(botX, netBotY);
+      ctx.stroke();
+    }
+    for (let row = 1; row <= 3; row++) {
+      const ry = netTopY + ((netBotY - netTopY) * row) / 3.5;
+      const halfW = 30 - row * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-halfW, ry);
+      ctx.lineTo(halfW, ry);
+      ctx.stroke();
+    }
   }
 
   ctx.fillStyle = '#FF595E';
@@ -1904,6 +1920,9 @@ function drawFancyBasket(bk) {
   ctx.restore();
 }
 
+let lastLobbySig = '';
+let lastOnlineRosterSig = '';
+
 function renderLobby(state) {
   if (!lobbyOverlay) return;
   initLobbyBotControls();
@@ -1914,8 +1933,6 @@ function renderLobby(state) {
   }
 
   lobbyOverlay.classList.remove('hidden');
-  if (lobbyRoomCode) lobbyRoomCode.textContent = state.roomCode;
-  if (lobbyRoomName) lobbyRoomName.textContent = state.roomName;
 
   const roster = state.onlinePlayers || [];
   const humanCount = typeof state.activePlayerCount === 'number'
@@ -1934,59 +1951,75 @@ function renderLobby(state) {
   const totalParticipants = humanCount + serverBotCount;
   const minReq = state.minPlayers || 1;
   const enoughParticipants = totalParticipants >= minReq;
+  const canManage = (myId === state.hostId) || isPrivilegedView();
 
-  if (lobbyPlayerCount) {
-    lobbyPlayerCount.textContent = `${totalParticipants}/${MAX_PARTICIPANTS} (${humanCount} player + ${serverBotCount} bot)`;
-  }
+  const lobbySig = JSON.stringify({
+    code: state.roomCode,
+    name: state.roomName,
+    hostId: state.hostId,
+    humanCount,
+    serverBotCount,
+    canManage,
+    enoughParticipants,
+    roster: roster.map(p => [p.id, p.name, p.isAdmin, p.isHost])
+  });
 
-  if (lobbyPlayerList) {
-    lobbyPlayerList.innerHTML = roster.length > 0
-      ? roster
-        .map(p => `
-          <li class="lobby-player-row">
-            <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
-            <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'PLAYER')}</span>
-          </li>
-        `)
-        .join('')
-      : `<li class="lobby-player-row"><span>${humanCount} player + ${serverBotCount} bot siap</span><span class="host-badge">LOBBY</span></li>`;
-  }
+  if (lobbySig !== lastLobbySig) {
+    lastLobbySig = lobbySig;
+    if (lobbyRoomCode) lobbyRoomCode.textContent = state.roomCode;
+    if (lobbyRoomName) lobbyRoomName.textContent = state.roomName;
 
-  const canManage = (myId === state.hostId) || isAdminMode || isObserverMode;
-
-  if (lobbyBotCountInput) {
-    lobbyBotCountInput.max = String(maxBotsAllowed);
-    lobbyBotCountInput.disabled = !canManage;
-    if (document.activeElement !== lobbyBotCountInput) {
-      lobbyBotCountInput.value = String(Math.min(serverBotCount, maxBotsAllowed));
+    if (lobbyPlayerCount) {
+      lobbyPlayerCount.textContent = `${totalParticipants}/${MAX_PARTICIPANTS} (${humanCount} player + ${serverBotCount} bot)`;
     }
-  }
-  if (lobbyApplyBotBtn) {
-    lobbyApplyBotBtn.disabled = !canManage;
-    lobbyApplyBotBtn.style.opacity = canManage ? '1' : '0.5';
-  }
-  const botHintEl = document.getElementById('lobby-bot-hint');
-  if (botHintEl) {
-    botHintEl.textContent = canManage
-      ? `Isi jumlah bot (0 - ${maxBotsAllowed}), total maks ${MAX_PARTICIPANTS}`
-      : `Diatur Host/Admin: ${serverBotCount} bot aktif`;
-  }
 
-  if (startGameBtn && lobbyModeSelect && lobbyStatusText) {
-    if (canManage) {
-      startGameBtn.classList.remove('hidden');
-      lobbyModeSelect.disabled = false;
-      if (enoughParticipants) {
-        startGameBtn.disabled = false;
-        lobbyStatusText.textContent = `Siap dimulai (${humanCount} player + ${serverBotCount} bot). Tekan START!`;
-      } else {
-        startGameBtn.disabled = true;
-        lobbyStatusText.textContent = `Tambah minimal ${minReq} peserta (player atau bot) untuk mulai.`;
+    if (lobbyPlayerList) {
+      lobbyPlayerList.innerHTML = roster.length > 0
+        ? roster
+          .map(p => `
+            <li class="lobby-player-row">
+              <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
+              <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'PLAYER')}</span>
+            </li>
+          `)
+          .join('')
+        : `<li class="lobby-player-row"><span>${humanCount} player + ${serverBotCount} bot siap</span><span class="host-badge">LOBBY</span></li>`;
+    }
+
+    if (lobbyBotCountInput) {
+      lobbyBotCountInput.max = String(maxBotsAllowed);
+      lobbyBotCountInput.disabled = !canManage;
+      if (document.activeElement !== lobbyBotCountInput) {
+        lobbyBotCountInput.value = String(Math.min(serverBotCount, maxBotsAllowed));
       }
-    } else {
-      startGameBtn.classList.add('hidden');
-      lobbyModeSelect.disabled = true;
-      lobbyStatusText.textContent = `Menunggu Host / Admin menekan START (${serverBotCount} bot aktif)...`;
+    }
+    if (lobbyApplyBotBtn) {
+      lobbyApplyBotBtn.disabled = !canManage;
+      lobbyApplyBotBtn.style.opacity = canManage ? '1' : '0.5';
+    }
+    const botHintEl = document.getElementById('lobby-bot-hint');
+    if (botHintEl) {
+      botHintEl.textContent = canManage
+        ? `Isi jumlah bot (0 - ${maxBotsAllowed}), total maks ${MAX_PARTICIPANTS}`
+        : `Diatur Host/Admin: ${serverBotCount} bot aktif`;
+    }
+
+    if (startGameBtn && lobbyModeSelect && lobbyStatusText) {
+      if (canManage) {
+        startGameBtn.classList.remove('hidden');
+        lobbyModeSelect.disabled = false;
+        if (enoughParticipants) {
+          startGameBtn.disabled = false;
+          lobbyStatusText.textContent = `Siap dimulai (${humanCount} player + ${serverBotCount} bot). Tekan START!`;
+        } else {
+          startGameBtn.disabled = true;
+          lobbyStatusText.textContent = `Tambah minimal ${minReq} peserta (player atau bot) untuk mulai.`;
+        }
+      } else {
+        startGameBtn.classList.add('hidden');
+        lobbyModeSelect.disabled = true;
+        lobbyStatusText.textContent = `Menunggu Host / Admin menekan START (${serverBotCount} bot aktif)...`;
+      }
     }
   }
 }
@@ -2013,13 +2046,13 @@ function getWinnerAvatarHtml(winnerItem) {
   if (!winnerItem) {
     return `<div style="width:96px;height:96px;border-radius:50%;background:#FFCA3A;border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:900;color:#1D2D44;">1</div>`;
   }
-  const hue = getHueShiftForEntity(winnerItem);
-  const frame = getTintedSpriteFrame('walk', 0, hue);
+  const slotIdx = getColorSlotForEntity(winnerItem);
+  const frame = getColoredSpriteFrame('walk', 0, slotIdx);
   if (frame) {
     return `<img src="${frame.toDataURL()}" alt="${winnerItem.name}" style="width:112px;height:112px;object-fit:contain;filter:drop-shadow(0 6px 0 rgba(29,45,68,0.35));" />`;
   }
-  const bg = winnerItem.color || '#FF595E';
-  return `<div style="width:104px;height:104px;border-radius:50%;background:${bg};border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;color:#FFFFFF;">${(winnerItem.name || 'W')[0].toUpperCase()}</div>`;
+  const pal = getPaletteForSlot(slotIdx);
+  return `<div style="width:104px;height:104px;border-radius:50%;background:${pal.badge};border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;color:#1D2D44;">${(winnerItem.name || 'W')[0].toUpperCase()}</div>`;
 }
 
 function renderPodium(state) {
@@ -2097,7 +2130,7 @@ function renderPodium(state) {
 
 let audioCtx = null;
 function playTone(type) {
-  if (isStageLoadingActive() || isAppInBackground() || isObserverMode || isAdminMode) return;
+  if (isStageLoadingActive() || isAppInBackground() || isPrivilegedView()) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') {
@@ -2171,7 +2204,7 @@ function sendWs(obj) {
 }
 
 function sendInput() {
-  if (!myId || isObserverMode || isAdminMode) return;
+  if (!myId || isPrivilegedView()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearAllInputs();
@@ -2182,7 +2215,7 @@ function sendInput() {
 }
 
 function applyDirectionalKey(dir, pressed) {
-  if (isObserverMode || isAdminMode) return;
+  if (isPrivilegedView()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearDirectionalInputs();
@@ -2275,6 +2308,11 @@ function renderOnlinePlayers(roster) {
     return;
   }
   if (!roster || !onlineCount || !onlineList) return;
+
+  const sig = JSON.stringify(roster.map(p => [p.id, p.name, p.status, p.isHost, p.score]));
+  if (sig === lastOnlineRosterSig) return;
+  lastOnlineRosterSig = sig;
+
   onlineCount.textContent = roster.length;
   onlineList.innerHTML = roster
     .map((p) => {
@@ -2470,7 +2508,7 @@ function connectSocket() {
       syncMobileControlsVisibility();
 
       if (fullmapBtn) {
-        if (isAdminMode || isObserverMode) {
+        if (isPrivilegedView()) {
           fullmapBtn.classList.remove('hidden');
         } else {
           fullmapBtn.classList.add('hidden');
@@ -2564,19 +2602,19 @@ if (fullmapBtn) {
 }
 
 function triggerHitOrThrownShake(strength = 8) {
-  if (isStageLoadingActive() || isObserverMode || isAdminMode) return;
+  if (isStageLoadingActive() || isPrivilegedView()) return;
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
 
 function spawnParticles(fx) {
-  if (isStageLoadingActive()) return;
+  if (isStageLoadingActive() || isPrivilegedView()) return;
   if (!isRectVisible(fx.x || 0, fx.y || 0, 140, 140)) return;
-  if (particles.length > 90) return;
+  if (particles.length > 60) return;
 
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
   }
-  const count = fx.type === 'finish' ? 14 : 7;
+  const count = fx.type === 'finish' ? 10 : 5;
   for (let i = 0; i < count; i++) {
     const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
     const speed = 70 + Math.random() * 180;
@@ -2587,8 +2625,8 @@ function spawnParticles(fx) {
       vy: Math.sin(angle) * speed,
       size: 4 + Math.random() * 4,
       color: fx.color || '#FFFFFF',
-      life: 0.4 + Math.random() * 0.2,
-      maxLife: 0.6
+      life: 0.35 + Math.random() * 0.15,
+      maxLife: 0.5
     });
   }
 }
@@ -2650,8 +2688,8 @@ function handleState(state) {
   renderPodium(state);
   syncBallsState(state.balls);
 
-  if (state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
-    const meEntity = (isObserverMode || isAdminMode) ? null : state.entities.find(e => isPlayerMe(e));
+  if (!isPrivilegedView() && state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
+    const meEntity = state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
       spawnParticles(item);
       if (meEntity && !isRound1Finished(meEntity) && (item.type === 'hit' || item.type === 'thrown')) {
@@ -2675,7 +2713,7 @@ function handleState(state) {
   const activeIds = new Set();
   for (const ent of state.entities || []) {
     if (ent.isObserver || ent.isAdmin) continue;
-    if (!isObserverMode && !isAdminMode) {
+    if (!isPrivilegedView()) {
       if (isRound1Finished(ent) && state.phase !== 'PODIUM') {
         continue;
       }
@@ -2686,21 +2724,21 @@ function handleState(state) {
     activeIds.add(ent.id);
   }
 
-  const usedHues = new Set(
+  const usedSlots = new Set(
     Object.entries(renderEntities)
       .filter(([id]) => activeIds.has(id))
-      .map(([, e]) => e.hueShift)
-      .filter(h => typeof h === 'number')
+      .map(([, e]) => e.colorSlot)
+      .filter(s => typeof s === 'number')
   );
 
-  function pickUniquePlayerHue(ent) {
-    for (const h of PLAYER_HUE_SLOTS) {
-      if (!usedHues.has(h)) {
-        usedHues.add(h);
-        return h;
+  function pickUniqueColorSlot(ent) {
+    for (let s = 0; s < PLAYER_COLOR_PALETTES.length; s++) {
+      if (!usedSlots.has(s)) {
+        usedSlots.add(s);
+        return s;
       }
     }
-    return getHueShiftForEntity(ent);
+    return getColorSlotForEntity(ent);
   }
 
   for (const ent of state.entities || []) {
@@ -2715,16 +2753,16 @@ function handleState(state) {
         animTimer: Math.random() * 10,
         punchProgress: 0,
         punchActive: false,
-        hueShift: pickUniquePlayerHue(ent)
+        colorSlot: pickUniqueColorSlot(ent)
       };
     } else {
       const re = renderEntities[ent.id];
       const finishedR1 = isRound1Finished(ent);
-      const startedPunch = !finishedR1 && Boolean(ent.punchAnimTimer) && !re.punchActive;
+      const startedPunch = !isPrivilegedView() && !finishedR1 && Boolean(ent.punchAnimTimer) && !re.punchActive;
       if (startedPunch) {
         re.punchProgress = 1.0;
       }
-      re.punchActive = finishedR1 ? false : Boolean(ent.punchAnimTimer);
+      re.punchActive = (isPrivilegedView() || finishedR1) ? false : Boolean(ent.punchAnimTimer);
 
       if (isPlayerMe(ent) && !finishedR1 && !isStageLoadingActive()) {
         const prevSpeed = Math.hypot(re.vx || 0, re.vy || 0);
@@ -2738,8 +2776,8 @@ function handleState(state) {
         }
       }
 
-      if (typeof re.hueShift !== 'number') {
-        re.hueShift = pickUniquePlayerHue(ent);
+      if (typeof re.colorSlot !== 'number') {
+        re.colorSlot = pickUniqueColorSlot(ent);
       }
       Object.assign(re, ent);
       clampEntityToRound3Bounds(re, state);
@@ -2761,7 +2799,7 @@ function handleState(state) {
 }
 
 function triggerPunchVisual() {
-  if (isStageLoadingActive() || isObserverMode || isAdminMode) return;
+  if (isStageLoadingActive() || isPrivilegedView()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (meEnt && !meEnt.eliminated && !isRound1Finished(meEnt)) {
     const holdingBall = serverState && serverState.modeIndex === 2 && renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
@@ -2780,7 +2818,7 @@ window.addEventListener('keydown', (e) => {
     document.activeElement === lobbyBotCountInput
   ) return;
 
-  if (e.code === 'KeyM' && (isAdminMode || isObserverMode)) {
+  if (e.code === 'KeyM' && isPrivilegedView()) {
     fullMapView = !fullMapView;
     return;
   }
@@ -2792,7 +2830,7 @@ window.addEventListener('keydown', (e) => {
 
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
-  if (isObserverMode || isAdminMode || isSelfElim || isRound1Finished(meEnt)) {
+  if (isPrivilegedView() || isSelfElim || isRound1Finished(meEnt)) {
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft') { cycleSpectator(-1); return; }
     if (e.code === 'KeyE' || e.code === 'ArrowRight') { cycleSpectator(1); return; }
     clearAllInputs();
@@ -2819,7 +2857,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (isObserverMode || isAdminMode) return;
+  if (isPrivilegedView()) return;
   let changed = false;
   if (e.code === 'KeyW' || e.code === 'ArrowUp') { applyDirectionalKey('up', false); changed = true; }
   if (e.code === 'KeyS' || e.code === 'ArrowDown') { applyDirectionalKey('down', false); changed = true; }
@@ -3044,8 +3082,21 @@ function applyWorldTransform() {
   ctx.translate(-camera.x, -camera.y);
 }
 
-function drawArena() {
-  const activeMode = serverState ? serverState.modeIndex : 1;
+// Cache gradient background agar tidak dibuat ulang tiap frame
+let cachedBgMode = null;
+let cachedBgW = 0;
+let cachedBgH = 0;
+let cachedBgGrad = null;
+
+function getArenaGradient(activeMode) {
+  if (
+    cachedBgGrad &&
+    cachedBgMode === activeMode &&
+    cachedBgW === canvas.width &&
+    cachedBgH === canvas.height
+  ) {
+    return cachedBgGrad;
+  }
 
   const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
   if (activeMode === 1) {
@@ -3065,47 +3116,62 @@ function drawArena() {
     grad.addColorStop(0.55, '#800f2f');
     grad.addColorStop(1, '#370617');
   }
-  ctx.fillStyle = grad;
+
+  cachedBgMode = activeMode;
+  cachedBgW = canvas.width;
+  cachedBgH = canvas.height;
+  cachedBgGrad = grad;
+  return grad;
+}
+
+function drawArena() {
+  const activeMode = serverState ? serverState.modeIndex : 1;
+  const adminLite = isPrivilegedView();
+
+  ctx.fillStyle = getArenaGradient(activeMode);
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   applyWorldTransform();
   const bounds = getViewBounds();
   const vr = getVisibleWorldRect();
 
-  const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
-  const endGx = Math.min(bounds.w, vr.maxX);
-  const startGy = Math.max(30, Math.floor(vr.minY / 170) * 170);
-  const endGy = Math.min(bounds.h, vr.maxY);
+  // Mode Admin: lewati dekorasi gelombang & marker pinggir beranimasi agar ringan
+  if (!adminLite) {
+    const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
+    const endGx = Math.min(bounds.w, vr.maxX);
+    const startGy = Math.max(30, Math.floor(vr.minY / 170) * 170);
+    const endGy = Math.min(bounds.h, vr.maxY);
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.lineWidth = 3;
-  for (let gx = startGx; gx < endGx; gx += 220) {
-    for (let gy = startGy; gy < endGy; gy += 170) {
-      const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 10;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 3;
+    for (let gx = startGx; gx < endGx; gx += 220) {
+      for (let gy = startGy; gy < endGy; gy += 170) {
+        const wave = Math.sin(animClock * 2.2 + gx * 0.015 + gy * 0.02) * 10;
+        ctx.beginPath();
+        ctx.arc(gx + wave, gy, 20, 0.2 * Math.PI, 0.8 * Math.PI);
+        ctx.stroke();
+      }
+    }
+
+    const startBx = Math.max(240, Math.floor(vr.minX / 640) * 640);
+    const endBx = Math.min(bounds.w - 120, vr.maxX);
+    for (let bx = startBx; bx < endBx; bx += 640) {
+      const bobTop = Math.sin(animClock * 3 + bx) * 4;
+      ctx.fillStyle = '#FF595E';
       ctx.beginPath();
-      ctx.arc(gx + wave, gy, 20, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.arc(bx, 52 + bobTop, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#1D2D44';
+      ctx.stroke();
+
+      const bobBot = Math.sin(animClock * 3 + bx + 1.5) * 4;
+      ctx.fillStyle = '#FF595E';
+      ctx.beginPath();
+      ctx.arc(bx + 120, 708 + bobBot, 11, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
     }
-  }
-
-  const startBx = Math.max(240, Math.floor(vr.minX / 640) * 640);
-  const endBx = Math.min(bounds.w - 120, vr.maxX);
-  for (let bx = startBx; bx < endBx; bx += 640) {
-    const bobTop = Math.sin(animClock * 3 + bx) * 4;
-    ctx.fillStyle = '#FF595E';
-    ctx.beginPath();
-    ctx.arc(bx, 52 + bobTop, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#1D2D44';
-    ctx.stroke();
-
-    const bobBot = Math.sin(animClock * 3 + bx + 1.5) * 4;
-    ctx.fillStyle = '#FF595E';
-    ctx.beginPath();
-    ctx.arc(bx + 120, 708 + bobBot, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
   }
 
   const trackH = world.trackMax - world.trackMin;
@@ -3143,15 +3209,17 @@ function drawArena() {
       ctx.fill();
       ctx.stroke();
 
-      ctx.strokeStyle = '#1D2D44';
-      ctx.lineWidth = 2.5;
-      const plankStart = Math.max(br.xStart + 28, Math.floor(vr.minX / 28) * 28);
-      const plankEnd = Math.min(br.xEnd - 10, vr.maxX);
-      for (let px = plankStart; px < plankEnd; px += 28) {
-        ctx.beginPath();
-        ctx.moveTo(px, br.yMin + 2);
-        ctx.lineTo(px, br.yMax - 2);
-        ctx.stroke();
+      if (!adminLite) {
+        ctx.strokeStyle = '#1D2D44';
+        ctx.lineWidth = 2.5;
+        const plankStart = Math.max(br.xStart + 28, Math.floor(vr.minX / 28) * 28);
+        const plankEnd = Math.min(br.xEnd - 10, vr.maxX);
+        for (let px = plankStart; px < plankEnd; px += 28) {
+          ctx.beginPath();
+          ctx.moveTo(px, br.yMin + 2);
+          ctx.lineTo(px, br.yMax - 2);
+          ctx.stroke();
+        }
       }
     }
 
@@ -3193,14 +3261,16 @@ function drawArena() {
       ctx.strokeStyle = '#1D2D44';
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-tt.radius + 14, 0);
-      ctx.lineTo(tt.radius - 14, 0);
-      ctx.moveTo(0, -tt.radius + 14);
-      ctx.lineTo(0, tt.radius - 14);
-      ctx.stroke();
+      if (!adminLite) {
+        ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-tt.radius + 14, 0);
+        ctx.lineTo(tt.radius - 14, 0);
+        ctx.moveTo(0, -tt.radius + 14);
+        ctx.lineTo(0, tt.radius - 14);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -3310,7 +3380,7 @@ function drawArena() {
 
     for (let rIdx = activeRings; rIdx >= 1; rIdx--) {
       const rad = stepR * rIdx;
-      const isOutermostActive = (rIdx === activeRings) && activeRings > 1;
+      const isOutermostActive = !adminLite && (rIdx === activeRings) && activeRings > 1;
       const pulse = isOutermostActive ? Math.sin(animClock * 12) * 3 : 0;
 
       ctx.save();
@@ -3342,6 +3412,7 @@ function drawArena() {
 
 function drawObstaclesAndBalls(dt) {
   if (!serverState) return;
+  const adminLite = isPrivilegedView();
   applyWorldTransform();
 
   for (const sw of serverState.sweepers || []) {
@@ -3382,14 +3453,15 @@ function drawObstaclesAndBalls(dt) {
   }
 
   const boulders = serverState.fallingBoulders || [];
-  for (let i = 0; i < boulders.length; i++) {
-    if (i % 2 === 1 && boulders.length > 8) continue;
+  const boulderStep = adminLite ? 2 : 1;
+  for (let i = 0; i < boulders.length; i += boulderStep) {
+    if (!adminLite && i % 2 === 1 && boulders.length > 8) continue;
     const bld = boulders[i];
     if (!isRectVisible(bld.x, bld.y, (bld.r || 18) + 20, (bld.r || 18) + 20)) continue;
 
     ctx.save();
     ctx.translate(bld.x, bld.y);
-    ctx.rotate(bld.angle || 0);
+    if (!adminLite) ctx.rotate(bld.angle || 0);
     ctx.fillStyle = '#6C757D';
     ctx.beginPath();
     ctx.arc(0, 0, bld.r, 0, Math.PI * 2);
@@ -3402,8 +3474,9 @@ function drawObstaclesAndBalls(dt) {
 
   const tt = serverState.turntable;
   if (tt && Array.isArray(tt.pillars)) {
-    for (let i = 0; i < tt.pillars.length; i++) {
-      if (i % 2 === 1 && tt.pillars.length > 4) continue;
+    const pillarStep = adminLite ? 2 : 1;
+    for (let i = 0; i < tt.pillars.length; i += pillarStep) {
+      if (!adminLite && i % 2 === 1 && tt.pillars.length > 4) continue;
       const pil = tt.pillars[i];
       if (!isRectVisible(pil.x, pil.y, (pil.r || 20) + 24, (pil.r || 20) + 24)) continue;
 
@@ -3416,10 +3489,12 @@ function drawObstaclesAndBalls(dt) {
       ctx.strokeStyle = '#1D2D44';
       ctx.stroke();
 
-      ctx.fillStyle = '#FFCA3A';
-      ctx.beginPath();
-      ctx.arc(pil.x - pil.r * 0.25, pil.y - pil.r * 0.25, pil.r * 0.35, 0, Math.PI * 2);
-      ctx.fill();
+      if (!adminLite) {
+        ctx.fillStyle = '#FFCA3A';
+        ctx.beginPath();
+        ctx.arc(pil.x - pil.r * 0.25, pil.y - pil.r * 0.25, pil.r * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
@@ -3427,30 +3502,38 @@ function drawObstaclesAndBalls(dt) {
   for (const b of renderBalls) {
     if (b.scored) continue;
 
-    b.rx += (b.x - b.rx) * Math.min(1, dt * 18);
-    b.ry += (b.y - b.ry) * Math.min(1, dt * 18);
-    if (b.spawnPop > 0) {
-      b.spawnPop = Math.max(0, b.spawnPop - dt * 3.5);
+    if (adminLite) {
+      b.rx = b.x;
+      b.ry = b.y;
+    } else {
+      b.rx += (b.x - b.rx) * Math.min(1, dt * 18);
+      b.ry += (b.y - b.ry) * Math.min(1, dt * 18);
+      if (b.spawnPop > 0) {
+        b.spawnPop = Math.max(0, b.spawnPop - dt * 3.5);
+      }
+      const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
+      b.spin += dt * (2.5 + ballSpeed * 0.035);
     }
-
-    const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
-    b.spin += dt * (2.5 + ballSpeed * 0.035);
 
     if (!isRectVisible(b.rx, b.ry, (b.r || 16) + 24, (b.r || 16) + 24)) continue;
 
     const pos = toViewPos(b.rx, b.ry);
-    const popScale = 1 + Math.sin(b.spawnPop * Math.PI) * 0.45;
-    const bounceOffset = b.holderId ? 10 : Math.abs(Math.sin(animClock * 7 + b.x * 0.02)) * 4;
+    const popScale = adminLite ? 1 : (1 + Math.sin(b.spawnPop * Math.PI) * 0.45);
+    const bounceOffset = adminLite ? 0 : (b.holderId ? 10 : Math.abs(Math.sin(animClock * 7 + b.x * 0.02)) * 4);
 
-    ctx.fillStyle = 'rgba(29, 45, 68, 0.25)';
-    ctx.beginPath();
-    ctx.ellipse(pos.vx, pos.vy + b.r * 0.75, b.r * 0.85, b.r * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (!adminLite) {
+      ctx.fillStyle = 'rgba(29, 45, 68, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(pos.vx, pos.vy + b.r * 0.75, b.r * 0.85, b.r * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.save();
     ctx.translate(pos.vx, pos.vy - bounceOffset);
-    ctx.scale(popScale, popScale);
-    ctx.rotate(b.spin);
+    if (!adminLite) {
+      ctx.scale(popScale, popScale);
+      ctx.rotate(b.spin);
+    }
 
     ctx.fillStyle = '#FF9F1C';
     ctx.beginPath();
@@ -3460,12 +3543,14 @@ function drawObstaclesAndBalls(dt) {
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
 
-    ctx.strokeStyle = '#FFF3B0';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-b.r * 0.65, 0);
-    ctx.lineTo(b.r * 0.65, 0);
-    ctx.stroke();
+    if (!adminLite) {
+      ctx.strokeStyle = '#FFF3B0';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-b.r * 0.65, 0);
+      ctx.lineTo(b.r * 0.65, 0);
+      ctx.stroke();
+    }
 
     ctx.restore();
   }
@@ -3475,11 +3560,19 @@ function drawObstaclesAndBalls(dt) {
 
 function drawCharacter(ent, dt) {
   if (ent.isObserver || ent.isAdmin) return;
-  if (!isObserverMode && !isAdminMode && (ent.eliminated || isRound1Finished(ent))) return;
+  if (!isPrivilegedView() && (ent.eliminated || isRound1Finished(ent))) return;
 
-  ent.rx = typeof ent.rx === 'number' ? ent.rx + (ent.x - ent.rx) * Math.min(1, dt * 16) : ent.x;
-  ent.ry = typeof ent.ry === 'number' ? ent.ry + (ent.y - ent.ry) * Math.min(1, dt * 16) : ent.y;
-  ent.rz = typeof ent.rz === 'number' ? ent.rz + ((ent.z || 0) - ent.rz) * Math.min(1, dt * 20) : (ent.z || 0);
+  const adminLite = isPrivilegedView();
+
+  if (adminLite) {
+    ent.rx = ent.x;
+    ent.ry = ent.y;
+    ent.rz = ent.z || 0;
+  } else {
+    ent.rx = typeof ent.rx === 'number' ? ent.rx + (ent.x - ent.rx) * Math.min(1, dt * 16) : ent.x;
+    ent.ry = typeof ent.ry === 'number' ? ent.ry + (ent.y - ent.ry) * Math.min(1, dt * 16) : ent.y;
+    ent.rz = typeof ent.rz === 'number' ? ent.rz + ((ent.z || 0) - ent.rz) * Math.min(1, dt * 20) : (ent.z || 0);
+  }
 
   clampEntityToRound3Bounds(ent, serverState);
 
@@ -3493,32 +3586,37 @@ function drawCharacter(ent, dt) {
   }
 
   const speed = Math.hypot(ent.vx || 0, ent.vy || 0);
-  const isPunching = ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer);
-  const isRunning = speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15);
-  const isWalking = speed > 15;
+  const isPunching = !adminLite && (ent.punchProgress > 0.02 || Boolean(ent.punchAnimTimer));
+  const isRunning = !adminLite && (speed > 185 || Boolean(ent.dashCooldown && ent.dashCooldown > 1.15));
+  const isWalking = !adminLite && speed > 15;
 
   let animState = 'walk';
-  let animFps = 8;
-  if (isPunching) {
+  let animFps = 0;
+
+  if (adminLite) {
+    // Mode Admin: potong animasi multi-frame karakter agar jauh lebih ringan
+    animState = 'walk';
+    animFps = 0;
+  } else if (isPunching) {
     animState = 'punch';
-    animFps = 18;
+    animFps = 16;
   } else if (isRunning) {
     animState = 'run';
-    animFps = 14;
+    animFps = 12;
   } else if (isWalking) {
     animState = 'walk';
-    animFps = 10;
+    animFps = 9;
   } else {
     animState = 'walk';
-    animFps = 4;
+    animFps = 3;
   }
 
   if (animFps > 0) {
     ent.animTimer = (ent.animTimer || 0) + dt * animFps;
   }
 
-  let frameIndex = Math.floor(ent.animTimer);
-  if (isPunching && spriteBank.punch.length > 0) {
+  let frameIndex = adminLite ? 0 : Math.floor(ent.animTimer);
+  if (!adminLite && isPunching && spriteBank.punch.length > 0) {
     const pLen = spriteBank.punch.length;
     const pRatio = 1 - ent.punchProgress;
     frameIndex = Math.min(pLen - 1, Math.floor(pRatio * pLen));
@@ -3530,11 +3628,16 @@ function drawCharacter(ent, dt) {
   applyWorldTransform();
   ctx.translate(pos.vx, pos.vy);
 
-  const shadowScale = Math.max(0.45, 1 - ent.rz / 130);
-  ctx.fillStyle = 'rgba(29, 45, 68, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(0, 8, (ent.radius || 22) * shadowScale, (ent.radius || 22) * 0.55 * shadowScale, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const slotIdx = typeof ent.colorSlot === 'number' ? ent.colorSlot : getColorSlotForEntity(ent);
+  const palette = getPaletteForSlot(slotIdx);
+
+  if (!adminLite) {
+    const shadowScale = Math.max(0.45, 1 - ent.rz / 130);
+    ctx.fillStyle = 'rgba(29, 45, 68, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(0, 8, (ent.radius || 22) * shadowScale, (ent.radius || 22) * 0.55 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   if (isMe) {
     const pulse = 1 + Math.sin(animClock * 8) * 0.1;
@@ -3545,7 +3648,7 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
-  const spriteFrame = getTintedSpriteFrame(animState, frameIndex, ent.hueShift || 0);
+  const spriteFrame = getColoredSpriteFrame(animState, frameIndex, slotIdx);
   const targetHeight = 66;
   const movingLeft = (ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10);
   const dirSign = movingLeft ? -1 : 1;
@@ -3564,7 +3667,7 @@ function drawCharacter(ent, dt) {
     ctx.drawImage(spriteFrame, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
   } else {
-    ctx.fillStyle = ent.color || '#4CC9F0';
+    ctx.fillStyle = palette.badge || '#4CC9F0';
     ctx.beginPath();
     ctx.arc(lungeX, bodyY, ent.radius || 22, 0, Math.PI * 2);
     ctx.fill();
@@ -3592,7 +3695,7 @@ function drawCharacter(ent, dt) {
   ctx.font = isMe ? '900 13px Segoe UI, sans-serif' : '800 12px Segoe UI, sans-serif';
   ctx.textAlign = 'center';
   const suffix = isMe ? ' (KAMU)' : '';
-  const slipTag = ent.slipTimer ? ' [TERPLESET]' : '';
+  const slipTag = (!adminLite && ent.slipTimer) ? ' [TERPLESET]' : '';
   const label = `${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
   if (isMe) {
@@ -3601,10 +3704,10 @@ function drawCharacter(ent, dt) {
     ctx.fillRect(-textW * 0.5, topHeadY - 13, textW, 18);
   }
 
-  ctx.fillStyle = ent.slipTimer ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
+  ctx.fillStyle = (!adminLite && ent.slipTimer) ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
   ctx.fillText(label, 0, topHeadY);
 
-  if (ent.idleWarning) {
+  if (!adminLite && ent.idleWarning) {
     ctx.fillStyle = '#FF595E';
     ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
   }
@@ -3617,14 +3720,15 @@ function drawPodiumSideWalkers(dt) {
   const standings = serverState.standings || [];
   if (standings.length === 0) return;
 
+  const adminLite = isPrivilegedView();
   const leftEnt = standings[0];
   const rightEnt = standings[1] || standings[0];
-  const walkFrame = Math.floor(animClock * 9);
+  const walkFrame = adminLite ? 0 : Math.floor(animClock * 9);
 
   const drawSideWalker = (item, xPos, yPos, flipHoriz) => {
-    const hue = getHueShiftForEntity(item);
-    const frame = getTintedSpriteFrame('walk', walkFrame, hue);
-    const bob = Math.abs(Math.sin(animClock * 9)) * 4;
+    const slotIdx = getColorSlotForEntity(item);
+    const frame = getColoredSpriteFrame('walk', walkFrame, slotIdx);
+    const bob = adminLite ? 0 : Math.abs(Math.sin(animClock * 9)) * 4;
 
     ctx.save();
     ctx.translate(xPos, yPos - bob);
@@ -3656,6 +3760,12 @@ function drawPodiumSideWalkers(dt) {
 }
 
 function updateAndDrawParticles(dt) {
+  if (isPrivilegedView()) {
+    particles.length = 0;
+    return;
+  }
+  if (particles.length === 0) return;
+
   applyWorldTransform();
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -3686,10 +3796,11 @@ function loop(now) {
   lastTime = now;
   animClock += dt;
 
+  const adminLite = isPrivilegedView();
   const bounds = getViewBounds();
   const activeZoomBase = getBaseZoom();
   const spectatorZoomBase = getSpectatorZoom();
-  const me = (isObserverMode || isAdminMode)
+  const me = adminLite
     ? null
     : (Object.values(renderEntities).find(e => isPlayerMe(e)) ||
       (serverState && serverState.entities ? serverState.entities.find(e => isPlayerMe(e)) : null));
@@ -3699,7 +3810,7 @@ function loop(now) {
   syncMobileControlsVisibility();
 
   const isSelfEliminated = Boolean((me && me.eliminated) || (serverState && serverState.myEliminated));
-  const isDeadOrFinishedR1 = Boolean(isObserverMode || isAdminMode || isSelfEliminated || (me && isRound1Finished(me)));
+  const isDeadOrFinishedR1 = Boolean(adminLite || isSelfEliminated || (me && isRound1Finished(me)));
   const specTargets = getSpectatableEntities();
   const isSpectatingOpponents = Boolean(
     !isStageLoadingActive() &&
@@ -3710,7 +3821,7 @@ function loop(now) {
     serverState.phase !== 'PODIUM'
   );
 
-  if ((isAdminMode || isObserverMode) && fullMapView) {
+  if (adminLite && fullMapView) {
     if (spectatorBar) spectatorBar.classList.add('hidden');
     const targetZoom = Math.min(canvas.width / bounds.w, canvas.height / bounds.h);
     camera.zoom += (targetZoom - camera.zoom) * Math.min(1, dt * 8);
@@ -3734,7 +3845,7 @@ function loop(now) {
       const safeIdx = spectatorIndex % specTargets.length;
       const focusEnt = specTargets[safeIdx];
       if (spectatorLabel) {
-        spectatorLabel.textContent = (isObserverMode || isAdminMode)
+        spectatorLabel.textContent = adminLite
           ? `ADMIN PANTAU: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`
           : `MENONTON: ${focusEnt.name} (${safeIdx + 1}/${specTargets.length})`;
       }
@@ -3761,7 +3872,7 @@ function loop(now) {
     }
   }
 
-  if (camera.shake > 0) {
+  if (!adminLite && camera.shake > 0) {
     camera.x += (Math.random() - 0.5) * camera.shake;
     camera.y += (Math.random() - 0.5) * camera.shake;
     camera.shake = Math.max(0, camera.shake - dt * 38);
