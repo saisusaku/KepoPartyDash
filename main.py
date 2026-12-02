@@ -207,6 +207,7 @@ class GameRoom:
         self.players: Dict[str, dict] = {}
         self.bots: List[dict] = []
         self.pending_fx: List[dict] = []
+        self.just_eliminated_ids: List[str] = []
         self.empty_since: float | None = None
 
         self.phase = "STAGE_LOADING" if is_bot_mode else "LOBBY"
@@ -417,12 +418,14 @@ class GameRoom:
         self.stay_on_podium = False
 
         if self.mode_index == 1:
+            # 1. Rintangan berputar
             self.sweepers = [
                 {"id": "sw1", "x": 460, "y": 250, "length": 130, "thickness": 18, "angle": 0.0, "speed": 2.3, "color": "#FF477E"},
                 {"id": "sw2", "x": 460, "y": 510, "length": 130, "thickness": 18, "angle": 1.4, "speed": -2.3, "color": "#FF477E"},
                 {"id": "sw3", "x": 820, "y": 380, "length": 185, "thickness": 20, "angle": 0.5, "speed": 2.7, "color": "#FF9F1C"},
             ]
 
+            # 2. Tembok menjepit (sebelum checkpoint 1)
             self.squeeze_walls = [
                 {
                     "id": "sq1",
@@ -446,9 +449,11 @@ class GameRoom:
                 },
             ]
 
+            # 4. Tanjakan dengan batu jatuh
             for _ in range(4):
                 self.spawn_slope_boulder()
 
+            # 5. Lantai berputar dengan rintangan tiang-tiang
             pillar_rings = [
                 (82.0, 4, 0.0),
                 (176.0, 6, 0.5),
@@ -547,6 +552,7 @@ class GameRoom:
         self.mode_index = max(1, min(4, int(self.mode_index or 1)))
         self.round_number = max(1, min(4, int(self.round_number or self.mode_index)))
         self.stay_on_podium = False
+        self.just_eliminated_ids = []
 
         human_ids = list(self.players.keys())
         prev_bot_map = {b["id"]: b for b in self.bots}
@@ -689,6 +695,8 @@ def eliminate_entity(r: GameRoom, ent: dict, attacker: dict | None = None) -> No
     ent["vy"] = 0.0
     ent["knockVx"] = 0.0
     ent["knockVy"] = 0.0
+    if ent["id"] not in r.just_eliminated_ids:
+        r.just_eliminated_ids.append(ent["id"])
     release_held_balls(r, ent)
     r.emit_fx("fall", ent["x"], ent["y"], ent["color"])
     if attacker and attacker["id"] != ent["id"]:
@@ -1076,6 +1084,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         clamp_to_card_area(ent)
 
     if r.mode_index == 1 and r.phase == "PLAYING":
+        # 1. Rintangan berputar
         for sw in r.sweepers:
             if ent["z"] > 24.0:
                 continue
@@ -1098,6 +1107,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.18
                 r.emit_fx("hit", cx, cy, sw["color"])
 
+        # 2. Tembok menjepit
         for sq in r.squeeze_walls:
             half_w = sq["width"] * 0.5 + ent["radius"]
             if abs(ent["x"] - sq["cx"]) < half_w:
@@ -1114,11 +1124,13 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                     ent["slipTimer"] = 0.45
                     r.emit_fx("hit", ent["x"], bot_edge, "#FF595E")
 
+        # 3. Jembatan kecil
         if STAGE1_BRIDGE["xStart"] <= ent["x"] <= STAGE1_BRIDGE["xEnd"] and ent["z"] == 0.0:
             if ent["y"] < STAGE1_BRIDGE["yMin"] or ent["y"] > STAGE1_BRIDGE["yMax"]:
                 respawn_to_checkpoint(r, ent)
                 return
 
+        # 4. Tanjakan dengan batu jatuh
         for bld in r.falling_boulders:
             if ent["z"] > 24.0:
                 continue
@@ -1135,6 +1147,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.14
                 r.emit_fx("hit", bld["x"], bld["y"], "#FF9F1C")
 
+        # 5. Lantai berputar dengan rintangan tiang-tiang
         for pil in r.turntable_pillars:
             if ent["z"] > 24.0:
                 continue
@@ -1242,12 +1255,16 @@ async def broadcast_room(r: GameRoom, base_payload: dict) -> None:
     if not r.clients:
         return
     dead = []
+    just_elim_set = set(base_payload.get("justEliminatedIds") or [])
     for cid, ws in r.clients.items():
         p = r.players.get(cid)
         can_see_roster = bool(p and (p.get("isAdmin") or p.get("isObserver")))
+        is_self_elim = bool(p and p.get("eliminated", False) and not p.get("isObserver") and not p.get("isAdmin"))
         payload = dict(base_payload)
         payload["showOnlineRoster"] = can_see_roster
         payload["onlinePlayers"] = base_payload["onlinePlayers"] if can_see_roster else []
+        payload["myEliminated"] = is_self_elim
+        payload["justEliminated"] = cid in just_elim_set
         try:
             await ws.send_json(payload)
         except Exception:
@@ -1262,6 +1279,7 @@ async def room_loop(r: GameRoom) -> None:
     try:
         while True:
             start_t = time.monotonic()
+            r.just_eliminated_ids = []
             human_list = list(r.players.values())
             active_humans = r.get_active_human_players()
 
@@ -1530,6 +1548,8 @@ async def room_loop(r: GameRoom) -> None:
 
             fx_batch = r.pending_fx
             r.pending_fx = []
+            just_elim_batch = list(r.just_eliminated_ids)
+            r.just_eliminated_ids = []
 
             stage4_cur_rad = get_stage4_current_radius(r)
             rings_fallen = min(
@@ -1599,6 +1619,7 @@ async def room_loop(r: GameRoom) -> None:
                     "tvBig": r.tv_big,
                     "shrinkMargin": round(r.shrink_margin, 1),
                     "entities": serialized_entities,
+                    "justEliminatedIds": just_elim_batch,
                     "onlinePlayers": online_roster,
                     "fx": fx_batch,
                 },
