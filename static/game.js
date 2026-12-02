@@ -2,8 +2,10 @@ const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
 
 const MAX_PARTICIPANTS = 30;
+const MAX_BOTS = 30;
+const ROOMS_PER_PAGE = 5;
 const CULL_MARGIN = 160;
-const SESSION_STORAGE_KEY = 'partydash2d_active_session_v2';
+const SESSION_STORAGE_KEY = 'partydash2d_active_session_v3';
 
 // ============================================================================
 // STATE & UI GAME (DIDEKLARASIKAN DI AWAL AGAR AMAN DARI TDZ)
@@ -33,8 +35,9 @@ let lastTime = performance.now();
 
 let latestRoomsList = [];
 let latestOnlineRoster = [];
-let savedPlayerNameDraft = '';
-let desiredLobbyBotCount = 8;
+let roomsPage = 1;
+let desiredLobbyBotCount = 0;
+let desiredJoinAsAdmin = false;
 
 const STAGE_LOADING_DURATION_SEC = 10;
 const ELIMINATED_BANNER_DURATION_SEC = 3;
@@ -57,7 +60,7 @@ let eliminatedBannerState = {
   lastPos: null
 };
 
-// Hanya true untuk Admin / Observer (Host tetap main sebagai Player aktif)
+// Hanya true untuk Admin / Observer (Host tetap main sebagai Player aktif kecuali centang Join as Admin)
 function isPrivilegedView() {
   return Boolean(isAdminMode || isObserverMode);
 }
@@ -90,6 +93,14 @@ function isPrivilegedView() {
       width: 100vw;
       height: 100dvh;
       touch-action: none;
+    }
+    #join-screen {
+      overflow-y: auto !important;
+      touch-action: pan-y !important;
+    }
+    #lobby-overlay {
+      overflow-y: auto !important;
+      touch-action: pan-y !important;
     }
   `;
   document.head.appendChild(styleFix);
@@ -193,7 +204,7 @@ function isRound1Finished(ent) {
 }
 
 // ============================================================================
-// PERSISTENSI SESI AKTIF
+// PERSISTENSI SESI AKTIF (SELALU DEFAULT PLAYER KECUALI EXPLICIT ADMIN)
 // ============================================================================
 function saveActiveSession(data) {
   try {
@@ -401,7 +412,68 @@ if (window.visualViewport) {
 resizeCanvas();
 
 // ============================================================================
-// MENU UTAMA SEDERHANA (NAMA & MASUK/BUAT ROOM) + JUMLAH BOT DI LOBBY
+// POP-UP NOTIFIKASI ("ROOM TIDAK DITEMUKAN", DLL)
+// ============================================================================
+const popupBackdrop = document.createElement('div');
+popupBackdrop.id = 'custom-popup-modal';
+popupBackdrop.style.cssText = `
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(11, 19, 43, 0.78);
+  backdrop-filter: blur(4px);
+`;
+popupBackdrop.innerHTML = `
+  <div style="
+    width: min(380px, 92vw);
+    background: #1D2D44;
+    border: 3.5px solid #FF595E;
+    border-radius: 18px;
+    padding: 20px;
+    text-align: center;
+    color: #F8FAFC;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+    font-family: 'Segoe UI', sans-serif;
+  ">
+    <div id="custom-popup-title" style="font-size:17px;font-weight:900;color:#FFCA3A;margin-bottom:8px;">PEMBERITAHUAN</div>
+    <div id="custom-popup-message" style="font-size:13.5px;line-height:1.45;color:#E2E8F0;margin-bottom:16px;">Room tidak ditemukan</div>
+    <button id="custom-popup-ok-btn" type="button" style="
+      padding: 9px 24px;
+      border-radius: 10px;
+      border: 2.5px solid #1D2D44;
+      background: #FFCA3A;
+      color: #1D2D44;
+      font: 900 12.5px/1 'Segoe UI', sans-serif;
+      cursor: pointer;
+      box-shadow: 0 3px 0 #1D2D44;
+    ">OK</button>
+  </div>
+`;
+document.body.appendChild(popupBackdrop);
+
+function showPopupAlert(message, title = 'ROOM TIDAK DITEMUKAN') {
+  const titleEl = document.getElementById('custom-popup-title');
+  const msgEl = document.getElementById('custom-popup-message');
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = message;
+  popupBackdrop.style.display = 'flex';
+}
+
+function hidePopupAlert() {
+  popupBackdrop.style.display = 'none';
+}
+
+document.getElementById('custom-popup-ok-btn').addEventListener('click', hidePopupAlert);
+popupBackdrop.addEventListener('click', (e) => {
+  if (e.target === popupBackdrop) hidePopupAlert();
+});
+
+// ============================================================================
+// PEROMBAKAN MENU UTAMA (HANYA NAMA & NAMA ROOM, MASUK/BUAT ROOM, LIST + PAGINATION)
 // ============================================================================
 const menuNoticeEl = document.createElement('div');
 menuNoticeEl.id = 'menu-notice-banner';
@@ -421,10 +493,119 @@ function showMenuNotice(msg) {
   menuNoticeEl.style.display = msg ? 'block' : 'none';
 }
 
-function isAdminSelectionActive() {
-  const rawName = (playerNameInput && playerNameInput.value ? playerNameInput.value : '').trim().toLowerCase();
-  return Boolean((adminToggle && adminToggle.checked) || rawName.startsWith('admin'));
+const serverPaginationBar = document.createElement('div');
+serverPaginationBar.id = 'server-list-pagination';
+serverPaginationBar.style.cssText = `
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-family: 'Segoe UI', sans-serif;
+`;
+serverPaginationBar.innerHTML = `
+  <button id="rooms-prev-page" type="button" style="
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 2px solid #1D2D44;
+    background: #FFCA3A;
+    color: #1D2D44;
+    font: 900 11px/1 'Segoe UI', sans-serif;
+    cursor: pointer;
+  ">&lt; PREV</button>
+  <span id="rooms-page-info" style="font-size:12px;font-weight:800;color:#E2E8F0;">Hal 1 / 1</span>
+  <button id="rooms-next-page" type="button" style="
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 2px solid #1D2D44;
+    background: #FFCA3A;
+    color: #1D2D44;
+    font: 900 11px/1 'Segoe UI', sans-serif;
+    cursor: pointer;
+  ">NEXT &gt;</button>
+`;
+
+function restyleMainMenuClean() {
+  if (!joinScreen) return;
+
+  // Sembunyikan field/checkbox ekstra yang tidak diminta di Menu Utama
+  if (roomTitleInput) {
+    roomTitleInput.value = '';
+    roomTitleInput.style.display = 'none';
+    if (roomTitleInput.parentElement && roomTitleInput.parentElement.tagName === 'LABEL') {
+      roomTitleInput.parentElement.style.display = 'none';
+    }
+  }
+  if (adminToggle) {
+    adminToggle.checked = false;
+    adminToggle.style.display = 'none';
+    if (adminToggle.parentElement && adminToggle.parentElement.tagName === 'LABEL') {
+      adminToggle.parentElement.style.display = 'none';
+    }
+  }
+
+  // Kosongkan default "MAIN" agar tidak ada room default main
+  if (roomCodeInput) {
+    if (roomCodeInput.value.trim().toUpperCase() === 'MAIN') {
+      roomCodeInput.value = '';
+    }
+    roomCodeInput.placeholder = 'Masukkan nama room';
+  }
+  if (playerNameInput) {
+    playerNameInput.disabled = false;
+    playerNameInput.required = true;
+    playerNameInput.placeholder = 'Masukkan nama kamu';
+  }
+
+  // Rapikan tombol Masuk Room & Buat Room Baru di bawah input nama room
+  const submitBtn = joinForm ? joinForm.querySelector('button[type="submit"]') : null;
+  if (submitBtn) {
+    submitBtn.textContent = 'MASUK ROOM';
+  }
+  if (createBtn) {
+    createBtn.type = 'button';
+    createBtn.textContent = 'BUAT ROOM BARU';
+  }
+
+  if (joinForm && submitBtn && createBtn && createBtn.parentElement !== submitBtn.parentElement) {
+    const actionRow = document.createElement('div');
+    actionRow.id = 'main-menu-room-actions';
+    actionRow.style.cssText = `
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    `;
+    submitBtn.parentElement.insertBefore(actionRow, submitBtn);
+    actionRow.appendChild(submitBtn);
+    actionRow.appendChild(createBtn);
+  }
+
+  if (joinForm && joinForm.parentElement && !joinForm.parentElement.contains(menuNoticeEl)) {
+    joinForm.parentElement.insertBefore(menuNoticeEl, joinForm);
+  }
+
+  if (roomsContainer && roomsContainer.parentElement && !roomsContainer.parentElement.contains(serverPaginationBar)) {
+    roomsContainer.parentElement.appendChild(serverPaginationBar);
+  }
 }
+
+restyleMainMenuClean();
+
+document.getElementById('rooms-prev-page').addEventListener('click', () => {
+  if (roomsPage > 1) {
+    roomsPage--;
+    renderRoomList(latestRoomsList);
+  }
+});
+
+document.getElementById('rooms-next-page').addEventListener('click', () => {
+  const totalPages = Math.max(1, Math.ceil((latestRoomsList || []).length / ROOMS_PER_PAGE));
+  if (roomsPage < totalPages) {
+    roomsPage++;
+    renderRoomList(latestRoomsList);
+  }
+});
 
 function getTakenOnlineNames(targetRoomCode = '') {
   const names = new Set();
@@ -455,23 +636,6 @@ function getTakenOnlineNames(targetRoomCode = '') {
   return names;
 }
 
-function resolveUniqueAdminName(targetRoomCode = '') {
-  const base = 'Admin';
-  const taken = getTakenOnlineNames(targetRoomCode);
-  if (!taken.has(base.toLowerCase())) {
-    return base;
-  }
-  let counter = 2;
-  while (counter < 999) {
-    const candidate = `Admin_${counter}`;
-    if (!taken.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-    counter++;
-  }
-  return `Admin_${Math.floor(Math.random() * 900 + 100)}`;
-}
-
 function resolveUniqueOnlineName(rawName, targetRoomCode = '') {
   const base = (rawName || 'Player').trim().slice(0, 18) || 'Player';
   const taken = getTakenOnlineNames(targetRoomCode);
@@ -492,59 +656,73 @@ function resolveUniqueOnlineName(rawName, targetRoomCode = '') {
   return { name: `${base}_${Math.floor(Math.random() * 900 + 100)}`.slice(0, 18), adjusted: true };
 }
 
-function syncAdminInputState() {
-  if (!playerNameInput) return;
-  const adminActive = isAdminSelectionActive();
-  if (adminActive) {
-    if (playerNameInput.value && !playerNameInput.value.toLowerCase().startsWith('admin')) {
-      savedPlayerNameDraft = playerNameInput.value;
-    }
-    playerNameInput.required = false;
-    playerNameInput.disabled = true;
-    playerNameInput.value = 'Admin';
-    playerNameInput.placeholder = 'Otomatis: Admin (Pengawas)';
-  } else {
-    playerNameInput.required = true;
-    playerNameInput.disabled = false;
-    if (playerNameInput.value === 'Admin') {
-      playerNameInput.value = savedPlayerNameDraft;
-    }
-    playerNameInput.placeholder = 'Masukkan nama kamu';
-  }
-}
-
-if (adminToggle) {
-  adminToggle.addEventListener('change', () => {
-    syncAdminInputState();
-    showMenuNotice('');
+function roomExistsByName(targetRoomName) {
+  const norm = String(targetRoomName || '').trim().toLowerCase();
+  if (!norm) return false;
+  return (latestRoomsList || []).some(r => {
+    const code = String(r.roomCode || '').trim().toLowerCase();
+    const rName = String(r.roomName || '').trim().toLowerCase();
+    return code === norm || rName === norm;
   });
 }
 
-if (playerNameInput) {
-  playerNameInput.addEventListener('input', () => {
-    if (!playerNameInput.disabled) {
-      savedPlayerNameDraft = playerNameInput.value;
-      if (playerNameInput.value.trim().toLowerCase().startsWith('admin')) {
-        if (adminToggle) adminToggle.checked = true;
-        syncAdminInputState();
-      }
-    }
-  });
-}
-
+// ============================================================================
+// KONTROL LOBBY (CHECKBOX JOIN AS ADMIN + JUMLAH BOT DEFAULT 0 MAX 30)
+// ============================================================================
 let lobbyBotCountInput = null;
 let lobbyApplyBotBtn = null;
+let lobbyJoinAsAdminCheckbox = null;
 
-function initLobbyBotControls() {
-  if (joinForm && joinForm.parentElement && !joinForm.parentElement.contains(menuNoticeEl)) {
-    joinForm.parentElement.insertBefore(menuNoticeEl, joinForm);
+function applyLocalAdminState(asAdmin) {
+  desiredJoinAsAdmin = Boolean(asAdmin);
+  isAdminMode = Boolean(asAdmin);
+  isObserverMode = Boolean(asAdmin);
+
+  if (lobbyJoinAsAdminCheckbox) {
+    lobbyJoinAsAdminCheckbox.checked = Boolean(asAdmin);
   }
 
+  if (myId && serverState && serverState.roomCode) {
+    saveActiveSession({
+      roomCode: serverState.roomCode,
+      name: myNameFallback,
+      isAdmin: isAdminMode,
+      isObserver: isObserverMode
+    });
+  }
+
+  if (isAdminMode) {
+    clearAllInputs();
+    if (myId && renderEntities[myId]) {
+      delete renderEntities[myId];
+    }
+  } else {
+    fullMapView = false;
+  }
+
+  if (fullmapBtn) {
+    if (isPrivilegedView()) {
+      fullmapBtn.classList.remove('hidden');
+    } else {
+      fullmapBtn.classList.add('hidden');
+    }
+  }
+
+  syncOnlinePanelVisibility(serverState);
+  syncMobileControlsVisibility();
+  syncLeaveGameButton();
+  lastLobbySig = '';
+  if (serverState) {
+    renderLobby(serverState);
+  }
+}
+
+function initLobbyControls() {
   if (!lobbyOverlay) return;
-  if (document.getElementById('lobby-bot-control-box')) return;
+  if (document.getElementById('lobby-host-controls-box')) return;
 
   const box = document.createElement('div');
-  box.id = 'lobby-bot-control-box';
+  box.id = 'lobby-host-controls-box';
   box.style.cssText = `
     margin: 10px 0 12px;
     padding: 10px 12px;
@@ -552,48 +730,69 @@ function initLobbyBotControls() {
     background: rgba(11, 19, 43, 0.72);
     border: 2px solid rgba(255, 202, 58, 0.45);
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     gap: 10px;
-    flex-wrap: wrap;
   `;
 
   box.innerHTML = `
-    <div style="font:800 12px/1.3 'Segoe UI',sans-serif;color:#FFCA3A;">
-      JUMLAH BOT (HOST / ADMIN)
-      <div id="lobby-bot-hint" style="font-size:11px;font-weight:600;color:#CBD5E1;">Bebas diatur host (0 - ${MAX_PARTICIPANTS - 1})</div>
-    </div>
-    <div style="display:flex;align-items:center;gap:8px;">
+    <label id="lobby-join-as-admin-wrap" style="
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(29, 45, 68, 0.85);
+      border: 1.5px solid rgba(0, 245, 212, 0.4);
+      cursor: pointer;
+      font: 800 12px/1.3 'Segoe UI', sans-serif;
+      color: #00F5D4;
+    ">
+      <span>JOIN AS ADMIN (UNCHECK = JADI PLAYER)</span>
       <input
-        id="lobby-bot-count-input"
-        type="number"
-        min="0"
-        max="${MAX_PARTICIPANTS}"
-        value="${desiredLobbyBotCount}"
-        style="
-          width: 74px;
-          padding: 7px 9px;
-          border-radius: 9px;
-          border: 2px solid #FFCA3A;
-          background: #1D2D44;
-          color: #FFFFFF;
-          font: 900 13px/1 'Segoe UI',sans-serif;
-          text-align: center;
-        "
+        id="lobby-join-as-admin-checkbox"
+        type="checkbox"
+        style="width:18px;height:18px;accent-color:#00F5D4;cursor:pointer;"
       />
-      <button
-        id="lobby-apply-bot-btn"
-        type="button"
-        style="
-          padding: 8px 12px;
-          border-radius: 9px;
-          border: 2px solid #1D2D44;
-          background: #00F5D4;
-          color: #1D2D44;
-          font: 900 11.5px/1 'Segoe UI',sans-serif;
-          cursor: pointer;
-        "
-      >SET BOT</button>
+    </label>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div style="font:800 12px/1.3 'Segoe UI',sans-serif;color:#FFCA3A;">
+        JUMLAH BOT (DEFAULT 0 · MAX ${MAX_BOTS})
+        <div id="lobby-bot-hint" style="font-size:11px;font-weight:600;color:#CBD5E1;">0 - ${MAX_BOTS} bot</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <input
+          id="lobby-bot-count-input"
+          type="number"
+          min="0"
+          max="${MAX_BOTS}"
+          value="${desiredLobbyBotCount}"
+          style="
+            width: 74px;
+            padding: 7px 9px;
+            border-radius: 9px;
+            border: 2px solid #FFCA3A;
+            background: #1D2D44;
+            color: #FFFFFF;
+            font: 900 13px/1 'Segoe UI',sans-serif;
+            text-align: center;
+          "
+        />
+        <button
+          id="lobby-apply-bot-btn"
+          type="button"
+          style="
+            padding: 8px 12px;
+            border-radius: 9px;
+            border: 2px solid #1D2D44;
+            background: #00F5D4;
+            color: #1D2D44;
+            font: 900 11.5px/1 'Segoe UI',sans-serif;
+            cursor: pointer;
+          "
+        >SET BOT</button>
+      </div>
     </div>
   `;
 
@@ -603,13 +802,28 @@ function initLobbyBotControls() {
     lobbyOverlay.appendChild(box);
   }
 
+  lobbyJoinAsAdminCheckbox = document.getElementById('lobby-join-as-admin-checkbox');
   lobbyBotCountInput = document.getElementById('lobby-bot-count-input');
   lobbyApplyBotBtn = document.getElementById('lobby-apply-bot-btn');
+
+  if (lobbyJoinAsAdminCheckbox) {
+    lobbyJoinAsAdminCheckbox.checked = desiredJoinAsAdmin;
+    lobbyJoinAsAdminCheckbox.addEventListener('change', () => {
+      const checked = Boolean(lobbyJoinAsAdminCheckbox.checked);
+      applyLocalAdminState(checked);
+      sendWs({
+        type: 'set_role',
+        isAdmin: checked,
+        isObserver: checked,
+        forcePlayer: !checked
+      });
+    });
+  }
 
   const commitBotCount = () => {
     if (!lobbyBotCountInput) return;
     const raw = parseInt(lobbyBotCountInput.value, 10);
-    const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(MAX_PARTICIPANTS, raw)) : 0;
+    const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(MAX_BOTS, raw)) : 0;
     desiredLobbyBotCount = clamped;
     lobbyBotCountInput.value = String(clamped);
     sendWs({
@@ -626,8 +840,7 @@ function initLobbyBotControls() {
   }
 }
 
-initLobbyBotControls();
-syncAdminInputState();
+initLobbyControls();
 
 // ============================================================================
 // SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + PRELOAD & AUTO PAUSE
@@ -1435,7 +1648,6 @@ function eliminateAndLeaveToMainMenu() {
     serverState.phase !== 'PODIUM'
   );
 
-  // 1. Hentikan seluruh input & kontroler sebelum keluar
   if (typeof clearAllInputs === 'function') {
     clearAllInputs();
   }
@@ -1445,7 +1657,6 @@ function eliminateAndLeaveToMainMenu() {
     if (typeof syncAnalogAnchor === 'function') syncAnalogAnchor();
   }
 
-  // 2. Tandai karakter sendiri sebagai eliminated secara lokal & kirim status eliminated + leave_game ke server
   if (myId && renderEntities[myId]) {
     renderEntities[myId].eliminated = true;
     renderEntities[myId].vx = 0;
@@ -1474,7 +1685,6 @@ function eliminateAndLeaveToMainMenu() {
     sendWs({ type: 'leave_game', autoEliminate: false });
   }
 
-  // 3. Reset state & kembali ke Menu Utama
   returnToMainMenu();
 }
 
@@ -1548,6 +1758,7 @@ function returnToMainMenu() {
   isAdminMode = false;
   isObserverMode = false;
   isHostMode = false;
+  desiredJoinAsAdmin = false;
   pendingJoinPayload = null;
   serverState = null;
   renderEntities = {};
@@ -1576,8 +1787,8 @@ function returnToMainMenu() {
   syncMobileControlsVisibility();
   syncLeaveGameButton();
   playerMarkerBadge.style.display = 'none';
+  restyleMainMenuClean();
   if (joinScreen) joinScreen.classList.remove('hidden');
-  syncAdminInputState();
   setBgmTrack('menu');
   sendWs({ type: 'list_rooms' });
 }
@@ -2020,7 +2231,7 @@ let lastOnlineRosterSig = '';
 
 function renderLobby(state) {
   if (!lobbyOverlay) return;
-  initLobbyBotControls();
+  initLobbyControls();
 
   if (!myId || state.phase !== 'LOBBY') {
     lobbyOverlay.classList.add('hidden');
@@ -2035,18 +2246,17 @@ function renderLobby(state) {
     : roster.filter(p => !p.isObserver && !p.isAdmin && !p.isBot).length;
 
   const serverBotCount = typeof state.botCount === 'number'
-    ? state.botCount
-    : (Array.isArray(state.entities) ? state.entities.filter(e => e.isBot).length : desiredLobbyBotCount);
+    ? Math.max(0, Math.min(MAX_BOTS, state.botCount))
+    : Math.max(0, Math.min(MAX_BOTS, desiredLobbyBotCount));
 
-  if (typeof state.botCount === 'number') {
-    desiredLobbyBotCount = state.botCount;
-  }
+  desiredLobbyBotCount = serverBotCount;
 
-  const maxBotsAllowed = Math.max(0, MAX_PARTICIPANTS - humanCount);
+  const maxBotsAllowed = Math.max(0, Math.min(MAX_BOTS, MAX_PARTICIPANTS - humanCount));
   const totalParticipants = humanCount + serverBotCount;
   const minReq = state.minPlayers || 1;
   const enoughParticipants = totalParticipants >= minReq;
-  const canManage = Boolean((myId && state.hostId && myId === state.hostId) || isHostMode || isPrivilegedView());
+  const isHost = Boolean((myId && state.hostId && myId === state.hostId) || isHostMode);
+  const canManage = Boolean(isHost || isPrivilegedView());
 
   const lobbySig = JSON.stringify({
     code: state.roomCode,
@@ -2055,6 +2265,8 @@ function renderLobby(state) {
     humanCount,
     serverBotCount,
     canManage,
+    isHost,
+    desiredJoinAsAdmin,
     enoughParticipants,
     roster: roster.map(p => [p.id, p.name, p.isAdmin, p.isHost])
   });
@@ -2081,6 +2293,15 @@ function renderLobby(state) {
         : `<li class="lobby-player-row"><span>${humanCount} player + ${serverBotCount} bot siap</span><span class="host-badge">LOBBY</span></li>`;
     }
 
+    const adminWrapEl = document.getElementById('lobby-join-as-admin-wrap');
+    if (adminWrapEl) {
+      adminWrapEl.style.display = canManage ? 'flex' : 'none';
+    }
+    if (lobbyJoinAsAdminCheckbox) {
+      lobbyJoinAsAdminCheckbox.checked = desiredJoinAsAdmin;
+      lobbyJoinAsAdminCheckbox.disabled = !canManage;
+    }
+
     if (lobbyBotCountInput) {
       lobbyBotCountInput.max = String(maxBotsAllowed);
       lobbyBotCountInput.disabled = !canManage;
@@ -2095,8 +2316,8 @@ function renderLobby(state) {
     const botHintEl = document.getElementById('lobby-bot-hint');
     if (botHintEl) {
       botHintEl.textContent = canManage
-        ? `Isi jumlah bot (0 - ${maxBotsAllowed}), total maks ${MAX_PARTICIPANTS}`
-        : `Diatur Host/Admin: ${serverBotCount} bot aktif`;
+        ? `Default 0 · Maks ${maxBotsAllowed} bot`
+        : `Diatur Host: ${serverBotCount} bot aktif`;
     }
 
     if (startGameBtn && lobbyModeSelect && lobbyStatusText) {
@@ -2113,7 +2334,7 @@ function renderLobby(state) {
       } else {
         startGameBtn.classList.add('hidden');
         lobbyModeSelect.disabled = true;
-        lobbyStatusText.textContent = `Menunggu Host / Admin menekan START (${serverBotCount} bot aktif)...`;
+        lobbyStatusText.textContent = `Menunggu Host menekan START (${serverBotCount} bot aktif)...`;
       }
     }
   }
@@ -2123,12 +2344,17 @@ if (startGameBtn) {
   startGameBtn.addEventListener('click', () => {
     if (startGameBtn.disabled) return;
     const val = lobbyModeSelect ? Number(lobbyModeSelect.value) : 0;
-    const botVal = lobbyBotCountInput ? Math.max(0, Math.min(MAX_PARTICIPANTS, parseInt(lobbyBotCountInput.value, 10) || 0)) : desiredLobbyBotCount;
+    const botVal = lobbyBotCountInput
+      ? Math.max(0, Math.min(MAX_BOTS, parseInt(lobbyBotCountInput.value, 10) || 0))
+      : desiredLobbyBotCount;
     desiredLobbyBotCount = botVal;
     sendWs({
       type: 'start_game',
       modeIndex: val > 0 ? val : null,
-      botCount: botVal
+      botCount: botVal,
+      joinAsAdmin: desiredJoinAsAdmin,
+      isAdmin: desiredJoinAsAdmin,
+      isObserver: desiredJoinAsAdmin
     });
   });
 }
@@ -2319,27 +2545,11 @@ function applyDirectionalKey(dir, pressed) {
   input[dir] = pressed;
 }
 
+// Masuk/Buat Room selalu default sebagai Player (bukan Admin)
 function buildJoinPayload(actionType, extra = {}) {
-  const adminFlag = isAdminSelectionActive();
   const codeVal = extra.roomCode !== undefined
     ? String(extra.roomCode).trim().toUpperCase()
-    : ((roomCodeInput && roomCodeInput.value.trim()) || (actionType === 'join' ? 'MAIN' : '')).toUpperCase();
-
-  if (adminFlag) {
-    const adminName = resolveUniqueAdminName(codeVal);
-    myNameFallback = adminName;
-    showMenuNotice('');
-    return {
-      type: actionType,
-      name: adminName,
-      isAdmin: true,
-      isObserver: true,
-      maxParticipants: MAX_PARTICIPANTS,
-      botCount: desiredLobbyBotCount,
-      ...extra,
-      roomCode: codeVal
-    };
-  }
+    : ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
 
   const rawName = (playerNameInput && playerNameInput.value.trim()) || 'Player';
   const { name: nameVal, adjusted } = resolveUniqueOnlineName(rawName, codeVal);
@@ -2352,14 +2562,18 @@ function buildJoinPayload(actionType, extra = {}) {
     showMenuNotice('');
   }
 
+  desiredJoinAsAdmin = false;
+
   return {
     type: actionType,
     name: nameVal,
+    roomName: codeVal,
     isAdmin: false,
     isObserver: false,
+    joinAsAdmin: false,
     forcePlayer: true,
     maxParticipants: MAX_PARTICIPANTS,
-    botCount: desiredLobbyBotCount,
+    botCount: 0,
     ...extra,
     roomCode: codeVal
   };
@@ -2368,11 +2582,22 @@ function buildJoinPayload(actionType, extra = {}) {
 function renderRoomList(roomsArr) {
   if (!roomsContainer) return;
   latestRoomsList = Array.isArray(roomsArr) ? roomsArr : [];
+
   if (!latestRoomsList.length) {
-    roomsContainer.innerHTML = '<div>Belum ada lobby room aktif. Ketik kode lalu klik Buat Room.</div>';
+    roomsPage = 1;
+    roomsContainer.innerHTML = '<div>Belum ada server/room aktif. Ketik nama room lalu klik Buat Room Baru.</div>';
+    serverPaginationBar.style.display = 'none';
     return;
   }
-  roomsContainer.innerHTML = latestRoomsList
+
+  const totalPages = Math.max(1, Math.ceil(latestRoomsList.length / ROOMS_PER_PAGE));
+  if (roomsPage > totalPages) roomsPage = totalPages;
+  if (roomsPage < 1) roomsPage = 1;
+
+  const startIdx = (roomsPage - 1) * ROOMS_PER_PAGE;
+  const pageRooms = latestRoomsList.slice(startIdx, startIdx + ROOMS_PER_PAGE);
+
+  roomsContainer.innerHTML = pageRooms
     .map(
       (r) => `
       <div class="room-item">
@@ -2386,7 +2611,11 @@ function renderRoomList(roomsArr) {
     btn.addEventListener('click', () => {
       const code = btn.getAttribute('data-code');
       if (roomCodeInput) roomCodeInput.value = code;
-      pendingJoinPayload = buildJoinPayload('join', { roomCode: code });
+      if (!roomExistsByName(code)) {
+        showPopupAlert(`Room "${code}" tidak ditemukan.`, 'ROOM TIDAK DITEMUKAN');
+        return;
+      }
+      pendingJoinPayload = buildJoinPayload('join', { roomCode: code, roomName: code });
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         connectSocket();
       } else {
@@ -2395,6 +2624,18 @@ function renderRoomList(roomsArr) {
       }
     });
   });
+
+  if (latestRoomsList.length > ROOMS_PER_PAGE) {
+    serverPaginationBar.style.display = 'flex';
+    const infoEl = document.getElementById('rooms-page-info');
+    const prevBtn = document.getElementById('rooms-prev-page');
+    const nextBtn = document.getElementById('rooms-next-page');
+    if (infoEl) infoEl.textContent = `Hal ${roomsPage} / ${totalPages} (${latestRoomsList.length} server)`;
+    if (prevBtn) prevBtn.disabled = roomsPage <= 1;
+    if (nextBtn) nextBtn.disabled = roomsPage >= totalPages;
+  } else {
+    serverPaginationBar.style.display = 'none';
+  }
 }
 
 function renderOnlinePlayers(roster) {
@@ -2465,7 +2706,7 @@ function connectSocket() {
   const wsUrl = `${proto}//${window.location.host}/ws`;
 
   if (roomsContainer && latestRoomsList.length === 0) {
-    roomsContainer.innerHTML = '<div>Menghubungkan ke server lobby...</div>';
+    roomsContainer.innerHTML = '<div>Menghubungkan ke server...</div>';
   }
 
   try {
@@ -2504,14 +2745,15 @@ function connectSocket() {
 
     const saved = loadActiveSession();
     if (saved && saved.roomCode && !myId) {
-      const savedIsAdmin = Boolean(saved.isAdmin && isAdminSelectionActive());
+      // Reconnect selalu paksa jadi Player kecuali user secara eksplisit sudah mencentang Join as Admin
+      const forceAdmin = Boolean(saved.isAdmin && desiredJoinAsAdmin);
       sendWs({
         type: 'reconnect_room',
         roomCode: saved.roomCode,
         name: saved.name,
-        isAdmin: savedIsAdmin,
-        isObserver: savedIsAdmin,
-        forcePlayer: !savedIsAdmin
+        isAdmin: forceAdmin,
+        isObserver: forceAdmin,
+        forcePlayer: !forceAdmin
       });
     } else {
       sendWs({ type: 'list_rooms' });
@@ -2534,12 +2776,18 @@ function connectSocket() {
     } else if (msg.type === 'left_to_menu') {
       clearActiveSession();
       renderRoomList(msg.rooms);
+    } else if (msg.type === 'room_not_found') {
+      if (!myId && joinScreen) {
+        joinScreen.classList.remove('hidden');
+      }
+      showPopupAlert(msg.message || 'Room tidak ditemukan.', 'ROOM TIDAK DITEMUKAN');
     } else if (msg.type === 'reconnect_failed') {
       clearActiveSession();
       myId = null;
       isAdminMode = false;
       isObserverMode = false;
       isHostMode = false;
+      desiredJoinAsAdmin = false;
       serverState = null;
       renderEntities = {};
       stageLoadingState.active = false;
@@ -2551,26 +2799,33 @@ function connectSocket() {
       syncMobileControlsVisibility();
       syncLeaveGameButton();
       playerMarkerBadge.style.display = 'none';
-      syncAdminInputState();
+      restyleMainMenuClean();
       sendWs({ type: 'list_rooms' });
     } else if (msg.type === 'name_taken' || msg.type === 'error') {
-      if (msg.assignedName && playerNameInput && !isAdminSelectionActive()) {
+      if (msg.assignedName && playerNameInput) {
         playerNameInput.value = msg.assignedName;
         myNameFallback = msg.assignedName;
       }
       if (!myId && joinScreen) {
         joinScreen.classList.remove('hidden');
       }
-      showMenuNotice(msg.message || 'Gagal masuk room. Silakan periksa nama atau kode room.');
+      const errText = msg.message || 'Room tidak ditemukan';
+      if (/tidak ditemukan|not found/i.test(errText)) {
+        showPopupAlert(errText, 'ROOM TIDAK DITEMUKAN');
+      } else {
+        showMenuNotice(errText);
+      }
     } else if (msg.type === 'joined') {
       myId = msg.id;
-      const requestedAdmin = isAdminSelectionActive();
-      isAdminMode = requestedAdmin ? Boolean(msg.isAdmin) : false;
-      isObserverMode = isAdminMode;
       isHostMode = Boolean(msg.isHost);
+      // Selalu mulai sebagai Player saat join/buat room; hanya Admin jika user mencentang Join as Admin
+      const activeAdmin = Boolean(desiredJoinAsAdmin && msg.isAdmin);
+      isAdminMode = activeAdmin;
+      isObserverMode = activeAdmin;
+
       if (msg.name) {
         myNameFallback = msg.name;
-        if (!isAdminMode && playerNameInput) {
+        if (playerNameInput) {
           playerNameInput.value = msg.name;
         }
       }
@@ -2583,6 +2838,7 @@ function connectSocket() {
       });
 
       showMenuNotice('');
+      hidePopupAlert();
       world = msg.world || world;
       if (!msg.isReconnect) {
         fullMapView = false;
@@ -3150,13 +3406,22 @@ function drawTouchAnalog() {
   ctx.restore();
 }
 
+// Masuk Room sesuai nama room; jika tidak ditemukan -> pop-up "Room tidak ditemukan"
 if (joinForm) {
   joinForm.addEventListener('submit', (e) => {
     e.preventDefault();
     clearActiveSession();
-    const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || 'MAIN').toUpperCase();
+    const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
+    if (!codeVal) {
+      showPopupAlert('Silakan masukkan nama room terlebih dahulu.', 'ROOM TIDAK DITEMUKAN');
+      return;
+    }
+    if (!roomExistsByName(codeVal)) {
+      showPopupAlert(`Room "${codeVal}" tidak ditemukan.`, 'ROOM TIDAK DITEMUKAN');
+      return;
+    }
     if (roomCodeInput) roomCodeInput.value = codeVal;
-    pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal });
+    pendingJoinPayload = buildJoinPayload('join', { roomCode: codeVal, roomName: codeVal });
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       connectSocket();
     } else {
@@ -3166,14 +3431,15 @@ if (joinForm) {
   });
 }
 
+// Buat Room Baru sesuai input nama room (atau auto-generate jika kosong)
 if (createBtn) {
   createBtn.addEventListener('click', () => {
     clearActiveSession();
     const codeVal = ((roomCodeInput && roomCodeInput.value.trim()) || '').toUpperCase();
-    const titleVal = (roomTitleInput && roomTitleInput.value.trim()) || '';
+    if (roomCodeInput) roomCodeInput.value = codeVal;
     pendingJoinPayload = buildJoinPayload('create_and_join', {
       roomCode: codeVal,
-      roomName: titleVal
+      roomName: codeVal
     });
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       connectSocket();
