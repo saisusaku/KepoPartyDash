@@ -1,11 +1,63 @@
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+const ctx = (IS_IOS
+  ? canvas.getContext('2d', { alpha: false })
+  : canvas.getContext('2d', { alpha: false, desynchronized: true })) || canvas.getContext('2d');
 
 const MAX_PARTICIPANTS = 30;
 const MAX_BOTS = 30;
 const ROOMS_PER_PAGE = 5;
-const CULL_MARGIN = 160;
+const CULL_MARGIN = IS_IOS ? 100 : 160;
 const SESSION_STORAGE_KEY = 'partydash2d_active_session_v3';
+
+// Cache teks nama pemain agar WebKit iOS tidak melakukan fillText 30x per frame
+const labelSpriteCache = new Map();
+const MAX_LABEL_CACHE_SIZE = 120;
+
+function getPlayerLabelCanvas(text, isMe, isSlipped) {
+  const key = `${isMe ? 1 : 0}_${isSlipped ? 1 : 0}_${text}`;
+  const cached = labelSpriteCache.get(key);
+  if (cached) return cached;
+
+  if (labelSpriteCache.size >= MAX_LABEL_CACHE_SIZE) {
+    const firstKey = labelSpriteCache.keys().next().value;
+    labelSpriteCache.delete(firstKey);
+  }
+
+  const off = document.createElement('canvas');
+  const oCtx = off.getContext('2d');
+  const fontStr = isMe ? '900 13px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif'
+                       : '800 12px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif';
+  oCtx.font = fontStr;
+  const measured = Math.ceil(oCtx.measureText(text).width);
+  const padX = isMe ? 14 : 8;
+  const w = Math.max(24, measured + padX);
+  const h = 22;
+
+  off.width = w;
+  off.height = h;
+
+  oCtx.font = fontStr;
+  oCtx.textAlign = 'center';
+  oCtx.textBaseline = 'middle';
+
+  if (isMe) {
+    oCtx.fillStyle = 'rgba(29, 45, 68, 0.92)';
+    oCtx.fillRect(0, 1, w, h - 2);
+  } else if (IS_IOS) {
+    // Sedikit kontras tipis di iOS agar tetap terbaca tanpa shadowBlur mahal
+    oCtx.fillStyle = 'rgba(11, 19, 43, 0.42)';
+    oCtx.fillRect(1, 2, w - 2, h - 4);
+  }
+
+  oCtx.fillStyle = isSlipped ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
+  oCtx.fillText(text, w * 0.5, h * 0.5 + 0.5);
+
+  labelSpriteCache.set(key, off);
+  return off;
+}
 
 // ============================================================================
 // STATE & UI GAME (DIDEKLARASIKAN DI AWAL AGAR AMAN DARI TDZ)
@@ -87,20 +139,25 @@ function isPrivilegedView() {
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
     #game-canvas {
       display: block;
       width: 100vw;
       height: 100dvh;
       touch-action: none;
+      transform: translateZ(0);
+      -webkit-transform: translateZ(0);
     }
     #join-screen {
       overflow-y: auto !important;
       touch-action: pan-y !important;
+      -webkit-overflow-scrolling: touch;
     }
     #lobby-overlay {
       overflow-y: auto !important;
       touch-action: pan-y !important;
+      -webkit-overflow-scrolling: touch;
     }
   `;
   document.head.appendChild(styleFix);
@@ -303,7 +360,7 @@ function applyMobaControllerLayout() {
       color: #FFFFFF;
       font: 900 12.5px/1 'Segoe UI', sans-serif;
       letter-spacing: 0.4px;
-      box-shadow: 0 5px 0 #1D2D44, 0 8px 18px rgba(0, 0, 0, 0.35);
+      box-shadow: ${IS_IOS ? '0 4px 0 #1D2D44' : '0 5px 0 #1D2D44, 0 8px 18px rgba(0, 0, 0, 0.35)'};
       display: flex;
       align-items: center;
       justify-content: center;
@@ -327,7 +384,7 @@ function applyMobaControllerLayout() {
       background: radial-gradient(circle at 32% 30%, #FFE66D, #FFCA3A 75%);
       color: #1D2D44;
       font: 900 10px/1 'Segoe UI', sans-serif;
-      box-shadow: 0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3);
+      box-shadow: ${IS_IOS ? '0 3px 0 #1D2D44' : '0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3)'};
       display: flex;
       align-items: center;
       justify-content: center;
@@ -351,7 +408,7 @@ function applyMobaControllerLayout() {
       background: radial-gradient(circle at 32% 30%, #72EFDD, #00BBF9 75%);
       color: #1D2D44;
       font: 900 10.5px/1 'Segoe UI', sans-serif;
-      box-shadow: 0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3);
+      box-shadow: ${IS_IOS ? '0 3px 0 #1D2D44' : '0 4px 0 #1D2D44, 0 6px 14px rgba(0, 0, 0, 0.3)'};
       display: flex;
       align-items: center;
       justify-content: center;
@@ -396,8 +453,12 @@ function resizeCanvas() {
   const vv = window.visualViewport;
   const w = vv ? Math.round(vv.width) : window.innerWidth;
   const h = vv ? Math.round(vv.height) : window.innerHeight;
+  // Di iOS DPR tetap 1x CSS pixel (bukan Retina 3x) agar GPU Canvas 2D tidak merender 9x piksel
   canvas.width = w || window.innerWidth || 800;
   canvas.height = h || window.innerHeight || 600;
+  if (ctx) {
+    ctx.imageSmoothingEnabled = !IS_IOS;
+  }
   syncAnalogAnchor();
   if (!isPrivilegedView()) {
     applyMobaControllerLayout();
@@ -424,8 +485,8 @@ popupBackdrop.style.cssText = `
   align-items: center;
   justify-content: center;
   padding: 18px;
-  background: rgba(11, 19, 43, 0.78);
-  backdrop-filter: blur(4px);
+  background: ${IS_IOS ? 'rgba(11, 19, 43, 0.88)' : 'rgba(11, 19, 43, 0.78)'};
+  ${IS_IOS ? '' : 'backdrop-filter: blur(4px);'}
 `;
 popupBackdrop.innerHTML = `
   <div style="
@@ -528,7 +589,6 @@ serverPaginationBar.innerHTML = `
 function restyleMainMenuClean() {
   if (!joinScreen) return;
 
-  // Sembunyikan field/checkbox ekstra yang tidak diminta di Menu Utama
   if (roomTitleInput) {
     roomTitleInput.value = '';
     roomTitleInput.style.display = 'none';
@@ -544,7 +604,6 @@ function restyleMainMenuClean() {
     }
   }
 
-  // Kosongkan default "MAIN" agar tidak ada room default main
   if (roomCodeInput) {
     if (roomCodeInput.value.trim().toUpperCase() === 'MAIN') {
       roomCodeInput.value = '';
@@ -557,7 +616,6 @@ function restyleMainMenuClean() {
     playerNameInput.placeholder = 'Masukkan nama kamu';
   }
 
-  // Rapikan tombol Masuk Room & Buat Room Baru di bawah input nama room
   const submitBtn = joinForm ? joinForm.querySelector('button[type="submit"]') : null;
   if (submitBtn) {
     submitBtn.textContent = 'MASUK ROOM';
@@ -855,14 +913,16 @@ const BGM_TRACKS = {
 
 const bgmPlayer = new Audio();
 bgmPlayer.loop = true;
-bgmPlayer.preload = 'auto';
+bgmPlayer.preload = IS_IOS ? 'metadata' : 'auto';
 bgmPlayer.muted = false;
 bgmPlayer.volume = 0.5;
+bgmPlayer.setAttribute('playsinline', '');
 
 let currentBgmKey = null;
 const bgmPreloadCache = {};
 
 function preloadBgmTrack(trackKey) {
+  if (IS_IOS) return; // Safari iOS membatasi multi-Audio stream; hindari preload ganda
   const src = BGM_TRACKS[trackKey];
   if (!src) return;
   if (!bgmPreloadCache[trackKey]) {
@@ -951,8 +1011,21 @@ function syncBgmWithGameState() {
   setBgmTrack(resolveDesiredBgmKey());
 }
 
+let iosAudioUnlocked = false;
 function unlockBgmOnInteraction() {
   if (isAppInBackground()) return;
+  if (!iosAudioUnlocked) {
+    iosAudioUnlocked = true;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const buf = audioCtx.createBuffer(1, 1, 22050);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      src.start(0);
+    } catch (_) {}
+  }
   if (!currentBgmKey) {
     syncBgmWithGameState();
   } else if (bgmPlayer.paused) {
@@ -1053,8 +1126,8 @@ stageLoadingOverlay.style.cssText = `
   align-items: center;
   justify-content: center;
   padding: 18px;
-  background: rgba(11, 19, 43, 0.96);
-  backdrop-filter: blur(6px);
+  background: ${IS_IOS ? 'rgba(11, 19, 43, 0.98)' : 'rgba(11, 19, 43, 0.96)'};
+  ${IS_IOS ? '' : 'backdrop-filter: blur(6px);'}
 `;
 stageLoadingOverlay.innerHTML = `
   <div style="
@@ -1523,6 +1596,15 @@ function sliceSpriteSheet(img) {
     spriteBank.run.length > 0 &&
     spriteBank.punch.length > 0;
 
+  // Pre-warm cache warna di iOS saat lobby/menu agar tidak lag saat spawn 30 karakter
+  if (IS_IOS && spriteBank.loaded) {
+    for (let s = 1; s < PLAYER_COLOR_PALETTES.length; s++) {
+      for (let f = 0; f < spriteBank.walk.length; f++) getColoredSpriteFrame('walk', f, s);
+      for (let f = 0; f < spriteBank.run.length; f++) getColoredSpriteFrame('run', f, s);
+      for (let f = 0; f < spriteBank.punch.length; f++) getColoredSpriteFrame('punch', f, s);
+    }
+  }
+
   renderPodium(serverState);
 }
 
@@ -1815,30 +1897,44 @@ playerMarkerBadge.style.cssText = `
 playerMarkerBadge.innerHTML = `<span style="width:12px;height:12px;border-radius:50%;background:#FFCA3A;border:2px solid #00F5D4;display:inline-block;"></span><span id="player-marker-text">KAMU</span>`;
 document.body.appendChild(playerMarkerBadge);
 
+let lastMarkerText = '';
+let lastMarkerVisible = false;
+
 function updatePlayerMarkerBadge(meEnt) {
   const txtEl = document.getElementById('player-marker-text');
   if (!txtEl) return;
   if (!myId || (serverState && serverState.phase === 'PODIUM')) {
-    playerMarkerBadge.style.display = 'none';
+    if (lastMarkerVisible) {
+      playerMarkerBadge.style.display = 'none';
+      lastMarkerVisible = false;
+    }
     return;
   }
+
+  let nextText = '';
   if (isPrivilegedView()) {
-    playerMarkerBadge.style.display = 'flex';
-    txtEl.textContent = `ADMIN: ${myNameFallback} (PENGAWAS · M = FULL MAP)`;
-    return;
-  }
-  const hostPrefix = isHostMode ? 'HOST · ' : '';
-  const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
-  if (meEnt) {
-    playerMarkerBadge.style.display = 'flex';
-    const elimTag = isSelfElim ? ' · TERELIMINASI' : '';
-    const finTag = isRound1Finished(meEnt) ? ' · FINISH (MENGHILANG)' : '';
-    const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
-    const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
-    txtEl.textContent = `${hostPrefix}KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
+    nextText = `ADMIN: ${myNameFallback} (PENGAWAS · M = FULL MAP)`;
   } else {
+    const hostPrefix = isHostMode ? 'HOST · ' : '';
+    const isSelfElim = Boolean((meEnt && meEnt.eliminated) || (serverState && serverState.myEliminated));
+    if (meEnt) {
+      const elimTag = isSelfElim ? ' · TERELIMINASI' : '';
+      const finTag = isRound1Finished(meEnt) ? ' · FINISH (MENGHILANG)' : '';
+      const holdingBall = renderBalls.some(b => !b.scored && b.holderId === meEnt.id);
+      const holdTag = serverState && serverState.modeIndex === 2 && holdingBall ? ' · PEGANG BOLA (LEMPAR)' : '';
+      nextText = `${hostPrefix}KAMU: ${meEnt.name} (${meEnt.score}p)${elimTag}${finTag}${holdTag}`;
+    } else {
+      nextText = isSelfElim ? `${hostPrefix}KAMU: ${myNameFallback} · TERELIMINASI` : `${hostPrefix}KAMU: ${myNameFallback}`;
+    }
+  }
+
+  if (!lastMarkerVisible) {
     playerMarkerBadge.style.display = 'flex';
-    txtEl.textContent = isSelfElim ? `${hostPrefix}KAMU: ${myNameFallback} · TERELIMINASI` : `${hostPrefix}KAMU: ${myNameFallback}`;
+    lastMarkerVisible = true;
+  }
+  if (nextText !== lastMarkerText) {
+    lastMarkerText = nextText;
+    txtEl.textContent = nextText;
   }
 }
 
@@ -2109,7 +2205,7 @@ function drawCardPanels(state) {
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 202, 58, 0.75)';
   ctx.lineWidth = 4;
-  ctx.setLineDash([12, 8]);
+  if (!IS_IOS) ctx.setLineDash([12, 8]);
   roundRectPath(
     ctx,
     bounds.minX - 8,
@@ -2119,7 +2215,7 @@ function drawCardPanels(state) {
     18
   );
   ctx.stroke();
-  ctx.setLineDash([]);
+  if (!IS_IOS) ctx.setLineDash([]);
   ctx.restore();
 
   state.panels.forEach((pn, idx) => {
@@ -2161,7 +2257,7 @@ function drawCardPanels(state) {
 
 function drawFancyBasket(bk) {
   if (!isRectVisible(bk.x, bk.y, bk.r + 60, bk.r + 60)) return;
-  const pulse = isPrivilegedView() ? 0 : Math.sin(animClock * 5) * 3;
+  const pulse = (isPrivilegedView() || IS_IOS) ? 0 : Math.sin(animClock * 5) * 3;
   const r = bk.r;
 
   ctx.save();
@@ -2172,10 +2268,10 @@ function drawFancyBasket(bk) {
   ctx.arc(0, 0, r + pulse, 0, Math.PI * 2);
   ctx.fill();
   ctx.lineWidth = 3;
-  ctx.setLineDash([10, 7]);
+  if (!IS_IOS) ctx.setLineDash([10, 7]);
   ctx.strokeStyle = '#FF9F1C';
   ctx.stroke();
-  ctx.setLineDash([]);
+  if (!IS_IOS) ctx.setLineDash([]);
 
   ctx.fillStyle = '#FFFFFF';
   roundRectPath(ctx, -46, -r - 22, 92, 34, 6);
@@ -2188,7 +2284,7 @@ function drawFancyBasket(bk) {
   ctx.lineWidth = 2.5;
   ctx.strokeRect(-18, -r - 12, 36, 18);
 
-  if (!isPrivilegedView()) {
+  if (!isPrivilegedView() && !IS_IOS) {
     ctx.strokeStyle = '#F8FAFC';
     ctx.lineWidth = 2.2;
     const netTopY = -r + 6;
@@ -2450,8 +2546,13 @@ function renderPodium(state) {
 }
 
 let audioCtx = null;
+let lastToneTime = 0;
 function playTone(type) {
   if (isStageLoadingActive() || isAppInBackground() || isPrivilegedView()) return;
+  const nowMs = performance.now();
+  if (IS_IOS && nowMs - lastToneTime < 75) return; // Cegah spam oscillator di WebKit iOS
+  lastToneTime = nowMs;
+
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') {
@@ -2524,15 +2625,21 @@ function sendWs(obj) {
   }
 }
 
+let lastInputPacket = '';
 function sendInput() {
   if (!myId || isPrivilegedView()) return;
   const meEnt = Object.values(renderEntities).find(e => isPlayerMe(e));
   if (isRound1Finished(meEnt) || isStageLoadingActive() || (serverState && serverState.phase === 'PODIUM')) {
     clearAllInputs();
-    sendWs({ type: 'input', ...input });
-    return;
   }
-  sendWs({ type: 'input', ...input });
+  const pkt = JSON.stringify({ type: 'input', ...input });
+  if (pkt === lastInputPacket) return; // Hindari kirim paket input duplikat di iOS
+  lastInputPacket = pkt;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(pkt);
+    } catch (_) {}
+  }
 }
 
 function applyDirectionalKey(dir, pressed) {
@@ -2545,7 +2652,6 @@ function applyDirectionalKey(dir, pressed) {
   input[dir] = pressed;
 }
 
-// Masuk/Buat Room selalu default sebagai Player (bukan Admin)
 function buildJoinPayload(actionType, extra = {}) {
   const codeVal = extra.roomCode !== undefined
     ? String(extra.roomCode).trim().toUpperCase()
@@ -2733,6 +2839,7 @@ function connectSocket() {
   ws.onopen = () => {
     clearTimeout(connectTimeout);
     lastStateReceivedAt = Date.now();
+    lastInputPacket = '';
     if (joinScreen && joinScreen.classList.contains('hidden') && !myId) {
       joinScreen.classList.remove('hidden');
     }
@@ -2745,7 +2852,6 @@ function connectSocket() {
 
     const saved = loadActiveSession();
     if (saved && saved.roomCode && !myId) {
-      // Reconnect selalu paksa jadi Player kecuali user secara eksplisit sudah mencentang Join as Admin
       const forceAdmin = Boolean(saved.isAdmin && desiredJoinAsAdmin);
       sendWs({
         type: 'reconnect_room',
@@ -2818,7 +2924,6 @@ function connectSocket() {
     } else if (msg.type === 'joined') {
       myId = msg.id;
       isHostMode = Boolean(msg.isHost);
-      // Selalu mulai sebagai Player saat join/buat room; hanya Admin jika user mencentang Join as Admin
       const activeAdmin = Boolean(desiredJoinAsAdmin && msg.isAdmin);
       isAdminMode = activeAdmin;
       isObserverMode = activeAdmin;
@@ -2966,15 +3071,17 @@ function triggerHitOrThrownShake(strength = 8) {
   camera.shake = Math.min(12, Math.max(camera.shake, strength));
 }
 
+const MAX_ACTIVE_PARTICLES = IS_IOS ? 24 : 60;
+
 function spawnParticles(fx) {
   if (isStageLoadingActive() || isPrivilegedView()) return;
   if (!isRectVisible(fx.x || 0, fx.y || 0, 140, 140)) return;
-  if (particles.length > 60) return;
+  if (particles.length >= MAX_ACTIVE_PARTICLES) return;
 
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
   }
-  const count = fx.type === 'finish' ? 10 : 5;
+  const count = IS_IOS ? (fx.type === 'finish' ? 6 : 3) : (fx.type === 'finish' ? 10 : 5);
   for (let i = 0; i < count; i++) {
     const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
     const speed = 70 + Math.random() * 180;
@@ -2985,8 +3092,8 @@ function spawnParticles(fx) {
       vy: Math.sin(angle) * speed,
       size: 4 + Math.random() * 4,
       color: fx.color || '#FFFFFF',
-      life: 0.35 + Math.random() * 0.15,
-      maxLife: 0.5
+      life: 0.32 + Math.random() * 0.14,
+      maxLife: 0.46
     });
   }
 }
@@ -3016,6 +3123,11 @@ function syncBallsState(ballsArr) {
   renderBalls = updated;
 }
 
+let lastHudModeText = '';
+let lastHudTimerText = '';
+let lastHudScoreText = '';
+let lastBannerState = '';
+
 function handleState(state) {
   serverState = state;
   if (typeof state.hostId === 'string' && myId) {
@@ -3036,12 +3148,20 @@ function handleState(state) {
     : (Array.isArray(state.entities) ? state.entities.filter(e => e.isBot).length : 0);
 
   if (hudMode) {
-    hudMode.textContent = state.phase === 'LOBBY'
+    const modeTxt = state.phase === 'LOBBY'
       ? `LOBBY (${humanCount + botCount}/${MAX_PARTICIPANTS})`
       : state.modeName;
+    if (modeTxt !== lastHudModeText) {
+      lastHudModeText = modeTxt;
+      hudMode.textContent = modeTxt;
+    }
   }
   if (hudTimer) {
-    hudTimer.textContent = state.phase === 'LOBBY' ? '-' : state.timer;
+    const timerTxt = state.phase === 'LOBBY' ? '-' : String(state.timer);
+    if (timerTxt !== lastHudTimerText) {
+      lastHudTimerText = timerTxt;
+      hudTimer.textContent = timerTxt;
+    }
   }
 
   syncOnlinePanelVisibility(state);
@@ -3065,11 +3185,17 @@ function handleState(state) {
   }
 
   if (centerBanner) {
-    if (state.phase === 'COUNTDOWN' && !isStageLoadingActive()) {
-      centerBanner.classList.remove('hidden');
-      centerBanner.textContent = state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!';
-    } else {
-      centerBanner.classList.add('hidden');
+    const showCountdown = state.phase === 'COUNTDOWN' && !isStageLoadingActive();
+    const nextBannerTxt = showCountdown ? (state.timer > 0 ? `${state.modeName}\n${state.timer}` : 'MULAI!') : '';
+    const sig = `${showCountdown ? 1 : 0}_${nextBannerTxt}`;
+    if (sig !== lastBannerState) {
+      lastBannerState = sig;
+      if (showCountdown) {
+        centerBanner.classList.remove('hidden');
+        centerBanner.textContent = nextBannerTxt;
+      } else {
+        centerBanner.classList.add('hidden');
+      }
     }
   }
 
@@ -3147,7 +3273,13 @@ function handleState(state) {
     }
 
     if (isPlayerMe(ent)) {
-      if (hudScore) hudScore.textContent = ent.score;
+      if (hudScore) {
+        const sTxt = String(ent.score);
+        if (sTxt !== lastHudScoreText) {
+          lastHudScoreText = sTxt;
+          hudScore.textContent = sTxt;
+        }
+      }
       if (isRound1Finished(ent)) {
         clearAllInputs();
       }
@@ -3248,8 +3380,8 @@ function handlePunchRelease() {
 
 if (punchBtnEl) {
   punchBtnEl.addEventListener('touchstart', handlePunchPress, { passive: false });
-  punchBtnEl.addEventListener('touchend', handlePunchRelease);
-  punchBtnEl.addEventListener('touchcancel', handlePunchRelease);
+  punchBtnEl.addEventListener('touchend', handlePunchRelease, { passive: true });
+  punchBtnEl.addEventListener('touchcancel', handlePunchRelease, { passive: true });
   punchBtnEl.addEventListener('mousedown', handlePunchPress);
   punchBtnEl.addEventListener('mouseup', handlePunchRelease);
   punchBtnEl.addEventListener('mouseleave', handlePunchRelease);
@@ -3265,11 +3397,11 @@ if (jumpBtnEl) {
   jumpBtnEl.addEventListener('touchend', () => {
     input.jump = false;
     sendInput();
-  });
+  }, { passive: true });
   jumpBtnEl.addEventListener('touchcancel', () => {
     input.jump = false;
     sendInput();
-  });
+  }, { passive: true });
 }
 
 if (dashBtnEl) {
@@ -3282,11 +3414,11 @@ if (dashBtnEl) {
   dashBtnEl.addEventListener('touchend', () => {
     input.dash = false;
     sendInput();
-  });
+  }, { passive: true });
   dashBtnEl.addEventListener('touchcancel', () => {
     input.dash = false;
     sendInput();
-  });
+  }, { passive: true });
 }
 
 function updateAnalogDirection(dx, dy) {
@@ -3368,8 +3500,8 @@ function releaseAnalog(e) {
   }
 }
 
-canvas.addEventListener('touchend', releaseAnalog);
-canvas.addEventListener('touchcancel', releaseAnalog);
+canvas.addEventListener('touchend', releaseAnalog, { passive: true });
+canvas.addEventListener('touchcancel', releaseAnalog, { passive: true });
 
 function drawTouchAnalog() {
   if (!shouldShowOnScreenControls()) return;
@@ -3406,7 +3538,6 @@ function drawTouchAnalog() {
   ctx.restore();
 }
 
-// Masuk Room sesuai nama room; jika tidak ditemukan -> pop-up "Room tidak ditemukan"
 if (joinForm) {
   joinForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -3431,7 +3562,6 @@ if (joinForm) {
   });
 }
 
-// Buat Room Baru sesuai input nama room (atau auto-generate jika kosong)
 if (createBtn) {
   createBtn.addEventListener('click', () => {
     clearActiveSession();
@@ -3508,7 +3638,8 @@ function drawArena() {
   const bounds = getViewBounds();
   const vr = getVisibleWorldRect();
 
-  if (!adminLite) {
+  // Ombak & pelampung dekoratif hanya di-render pada PC/Android (dimatikan di iOS agar 60 FPS stabil)
+  if (!adminLite && !IS_IOS) {
     const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
     const endGx = Math.min(bounds.w, vr.maxX);
     const startGy = Math.max(30, Math.floor(vr.minY / 170) * 170);
@@ -3581,7 +3712,7 @@ function drawArena() {
       ctx.fill();
       ctx.stroke();
 
-      if (!adminLite) {
+      if (!adminLite && !IS_IOS) {
         ctx.strokeStyle = '#1D2D44';
         ctx.lineWidth = 2.5;
         const plankStart = Math.max(br.xStart + 28, Math.floor(vr.minX / 28) * 28);
@@ -3633,7 +3764,7 @@ function drawArena() {
       ctx.strokeStyle = '#1D2D44';
       ctx.stroke();
 
-      if (!adminLite) {
+      if (!adminLite && !IS_IOS) {
         ctx.strokeStyle = 'rgba(29, 45, 68, 0.45)';
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -3682,7 +3813,7 @@ function drawArena() {
     }
 
     if (isRectVisible(world.finishPos + 22, world.trackMin + trackH * 0.5, 50, trackH)) {
-      const sq = 22;
+      const sq = IS_IOS ? 32 : 22;
       for (let fy = world.trackMin + 4; fy < world.trackMax - 4; fy += sq) {
         for (let col = 0; col < 2; col++) {
           ctx.fillStyle = ((Math.floor(fy / sq) + col) % 2 === 0) ? '#1D2D44' : '#FFFFFF';
@@ -3753,7 +3884,7 @@ function drawArena() {
     for (let rIdx = activeRings; rIdx >= 1; rIdx--) {
       const rad = stepR * rIdx;
       const isOutermostActive = !adminLite && (rIdx === activeRings) && activeRings > 1;
-      const pulse = isOutermostActive ? Math.sin(animClock * 12) * 3 : 0;
+      const pulse = (isOutermostActive && !IS_IOS) ? Math.sin(animClock * 12) * 3 : 0;
 
       ctx.save();
       ctx.fillStyle = ringColors[(rIdx - 1) % ringColors.length];
@@ -3833,7 +3964,7 @@ function drawObstaclesAndBalls(dt) {
 
     ctx.save();
     ctx.translate(bld.x, bld.y);
-    if (!adminLite) ctx.rotate(bld.angle || 0);
+    if (!adminLite && !IS_IOS) ctx.rotate(bld.angle || 0);
     ctx.fillStyle = '#6C757D';
     ctx.beginPath();
     ctx.arc(0, 0, bld.r, 0, Math.PI * 2);
@@ -3861,7 +3992,7 @@ function drawObstaclesAndBalls(dt) {
       ctx.strokeStyle = '#1D2D44';
       ctx.stroke();
 
-      if (!adminLite) {
+      if (!adminLite && !IS_IOS) {
         ctx.fillStyle = '#FFCA3A';
         ctx.beginPath();
         ctx.arc(pil.x - pil.r * 0.25, pil.y - pil.r * 0.25, pil.r * 0.35, 0, Math.PI * 2);
@@ -3883,17 +4014,19 @@ function drawObstaclesAndBalls(dt) {
       if (b.spawnPop > 0) {
         b.spawnPop = Math.max(0, b.spawnPop - dt * 3.5);
       }
-      const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
-      b.spin += dt * (2.5 + ballSpeed * 0.035);
+      if (!IS_IOS) {
+        const ballSpeed = Math.hypot(b.vx || 0, b.vy || 0);
+        b.spin += dt * (2.5 + ballSpeed * 0.035);
+      }
     }
 
     if (!isRectVisible(b.rx, b.ry, (b.r || 16) + 24, (b.r || 16) + 24)) continue;
 
     const pos = toViewPos(b.rx, b.ry);
-    const popScale = adminLite ? 1 : (1 + Math.sin(b.spawnPop * Math.PI) * 0.45);
+    const popScale = (adminLite || IS_IOS) ? 1 : (1 + Math.sin(b.spawnPop * Math.PI) * 0.45);
     const bounceOffset = adminLite ? 0 : (b.holderId ? 10 : Math.abs(Math.sin(animClock * 7 + b.x * 0.02)) * 4);
 
-    if (!adminLite) {
+    if (!adminLite && !IS_IOS) {
       ctx.fillStyle = 'rgba(29, 45, 68, 0.25)';
       ctx.beginPath();
       ctx.ellipse(pos.vx, pos.vy + b.r * 0.75, b.r * 0.85, b.r * 0.45, 0, 0, Math.PI * 2);
@@ -3902,7 +4035,7 @@ function drawObstaclesAndBalls(dt) {
 
     ctx.save();
     ctx.translate(pos.vx, pos.vy - bounceOffset);
-    if (!adminLite) {
+    if (!adminLite && !IS_IOS) {
       ctx.scale(popScale, popScale);
       ctx.rotate(b.spin);
     }
@@ -3915,7 +4048,7 @@ function drawObstaclesAndBalls(dt) {
     ctx.strokeStyle = '#1D2D44';
     ctx.stroke();
 
-    if (!adminLite) {
+    if (!adminLite && !IS_IOS) {
       ctx.strokeStyle = '#FFF3B0';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -3979,7 +4112,7 @@ function drawCharacter(ent, dt) {
     animFps = 9;
   } else {
     animState = 'walk';
-    animFps = 3;
+    animFps = IS_IOS ? 2 : 3;
   }
 
   if (animFps > 0) {
@@ -3996,8 +4129,10 @@ function drawCharacter(ent, dt) {
   const pos = toViewPos(ent.rx, ent.ry);
   const bodyY = -ent.rz * 0.85;
 
-  applyWorldTransform();
-  ctx.translate(pos.vx, pos.vy);
+  // Gunakan transformasi langsung tanpa ctx.save()/restore() ekstra yang mahal di WebKit iOS
+  ctx.save();
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.translate(pos.vx - camera.x, pos.vy - camera.y);
 
   const slotIdx = typeof ent.colorSlot === 'number' ? ent.colorSlot : getColorSlotForEntity(ent);
   const palette = getPaletteForSlot(slotIdx);
@@ -4006,7 +4141,11 @@ function drawCharacter(ent, dt) {
     const shadowScale = Math.max(0.45, 1 - ent.rz / 130);
     ctx.fillStyle = 'rgba(29, 45, 68, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 8, (ent.radius || 22) * shadowScale, (ent.radius || 22) * 0.55 * shadowScale, 0, 0, Math.PI * 2);
+    if (IS_IOS) {
+      ctx.arc(0, 8, (ent.radius || 22) * 0.72 * shadowScale, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(0, 8, (ent.radius || 22) * shadowScale, (ent.radius || 22) * 0.55 * shadowScale, 0, 0, Math.PI * 2);
+    }
     ctx.fill();
   }
 
@@ -4063,24 +4202,17 @@ function drawCharacter(ent, dt) {
     ctx.stroke();
   }
 
-  ctx.font = isMe ? '900 13px Segoe UI, sans-serif' : '800 12px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
   const suffix = isMe ? ' (KAMU)' : '';
   const slipTag = (!adminLite && ent.slipTimer) ? ' [TERPLESET]' : '';
   const label = `${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
-  if (isMe) {
-    const textW = ctx.measureText(label).width + 14;
-    ctx.fillStyle = 'rgba(29, 45, 68, 0.92)';
-    ctx.fillRect(-textW * 0.5, topHeadY - 13, textW, 18);
-  }
-
-  ctx.fillStyle = (!adminLite && ent.slipTimer) ? '#00F5D4' : (isMe ? '#FFCA3A' : '#FFFFFF');
-  ctx.fillText(label, 0, topHeadY);
+  // Render label nama memakai offscreen sprite cache (sangat cepat di iOS WebKit)
+  const labelCanvas = getPlayerLabelCanvas(label, isMe, Boolean(!adminLite && ent.slipTimer));
+  ctx.drawImage(labelCanvas, -labelCanvas.width * 0.5, topHeadY - 15);
 
   if (!adminLite && ent.idleWarning) {
-    ctx.fillStyle = '#FF595E';
-    ctx.fillText('GERAK! AFK!', 0, topHeadY - 18);
+    const afkCanvas = getPlayerLabelCanvas('GERAK! AFK!', false, false);
+    ctx.drawImage(afkCanvas, -afkCanvas.width * 0.5, topHeadY - 34);
   }
 
   ctx.restore();
@@ -4117,11 +4249,8 @@ function drawPodiumSideWalkers(dt) {
       ctx.restore();
     }
 
-    ctx.font = '800 12px Segoe UI, sans-serif';
-    ctx.textAlign = 'center';
-    const txt = `${item.name} (${item.score}p)`;
-    ctx.fillStyle = '#FFCA3A';
-    ctx.fillText(txt, 0, -42);
+    const txtCanvas = getPlayerLabelCanvas(`${item.name} (${item.score}p)`, true, false);
+    ctx.drawImage(txtCanvas, -txtCanvas.width * 0.5, -56);
     ctx.restore();
   };
 
@@ -4154,9 +4283,13 @@ function updateAndDrawParticles(dt) {
     const pos = toViewPos(p.x, p.y);
     ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
     ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(pos.vx, pos.vy, p.size, 0, Math.PI * 2);
-    ctx.fill();
+    if (IS_IOS) {
+      ctx.fillRect(pos.vx - p.size * 0.5, pos.vy - p.size * 0.5, p.size, p.size);
+    } else {
+      ctx.beginPath();
+      ctx.arc(pos.vx, pos.vy, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.globalAlpha = 1;
   ctx.restore();
