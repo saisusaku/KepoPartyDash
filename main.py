@@ -25,7 +25,7 @@ TICK_RATE = 20
 DT = 1.0 / TICK_RATE
 MAX_PARTICIPANTS = 30
 MAX_ENTITIES = MAX_PARTICIPANTS
-MIN_ONLINE_PLAYERS = 2
+MIN_ONLINE_PLAYERS = 1
 
 WORLD = {
     "width": 4200,
@@ -198,11 +198,13 @@ class GameRoom:
         room_name: str,
         is_bot_mode: bool = False,
         host_id: str | None = None,
+        desired_bot_count: int = 8,
     ) -> None:
         self.room_code = room_code
         self.room_name = room_name
         self.is_bot_mode = is_bot_mode
         self.host_id: str | None = host_id
+        self.desired_bot_count: int = max(0, min(MAX_PARTICIPANTS, int(desired_bot_count)))
         self.clients: Dict[str, WebSocket] = {}
         self.players: Dict[str, dict] = {}
         self.bots: List[dict] = []
@@ -250,6 +252,39 @@ class GameRoom:
             for p in self.players.values()
             if not p.get("isObserver") and not p.get("isAdmin")
         ]
+
+    def set_desired_bot_count(self, raw_count: int, carry_scores: bool = False) -> int:
+        human_cnt = len(self.get_active_human_players())
+        max_bots = max(0, MAX_PARTICIPANTS - human_cnt)
+        clamped = max(0, min(max_bots, int(raw_count)))
+        self.desired_bot_count = clamped
+        self.sync_bots(carry_scores=carry_scores)
+        return self.desired_bot_count
+
+    def sync_bots(self, carry_scores: bool = True) -> None:
+        human_cnt = len(self.get_active_human_players())
+        max_bots = max(0, MAX_PARTICIPANTS - human_cnt)
+        target_bots = max(0, min(max_bots, int(self.desired_bot_count)))
+        self.desired_bot_count = target_bots
+
+        prev_map = {b["id"]: b for b in self.bots}
+        new_bots: List[dict] = []
+        for i in range(target_bots):
+            bot_id = f"bot_{i}"
+            bot_idx = human_cnt + i
+            prev = prev_map.get(bot_id, {})
+            ent = self.make_entity(
+                bot_id,
+                BOT_NAMES[i % len(BOT_NAMES)],
+                True,
+                False,
+                bot_idx,
+                prev_score=prev.get("score", 0) if carry_scores else 0,
+                prev_eliminated=bool(prev.get("eliminated", False)) if carry_scores else False,
+                is_observer=False,
+            )
+            new_bots.append(ent)
+        self.bots = new_bots
 
     def make_unique_player_name(
         self,
@@ -418,14 +453,12 @@ class GameRoom:
         self.stay_on_podium = False
 
         if self.mode_index == 1:
-            # 1. Rintangan berputar
             self.sweepers = [
                 {"id": "sw1", "x": 460, "y": 250, "length": 130, "thickness": 18, "angle": 0.0, "speed": 2.3, "color": "#FF477E"},
                 {"id": "sw2", "x": 460, "y": 510, "length": 130, "thickness": 18, "angle": 1.4, "speed": -2.3, "color": "#FF477E"},
                 {"id": "sw3", "x": 820, "y": 380, "length": 185, "thickness": 20, "angle": 0.5, "speed": 2.7, "color": "#FF9F1C"},
             ]
 
-            # 2. Tembok menjepit (sebelum checkpoint 1)
             self.squeeze_walls = [
                 {
                     "id": "sq1",
@@ -449,11 +482,9 @@ class GameRoom:
                 },
             ]
 
-            # 4. Tanjakan dengan batu jatuh
             for _ in range(4):
                 self.spawn_slope_boulder()
 
-            # 5. Lantai berputar dengan rintangan tiang-tiang
             pillar_rings = [
                 (82.0, 4, 0.0),
                 (176.0, 6, 0.5),
@@ -555,7 +586,6 @@ class GameRoom:
         self.just_eliminated_ids = []
 
         human_ids = list(self.players.keys())
-        prev_bot_map = {b["id"]: b for b in self.bots}
 
         active_human_participants = 0
         observer_ids = set()
@@ -582,29 +612,9 @@ class GameRoom:
                 is_observer=is_obs,
             )
 
-        self.bots = []
-        if self.is_bot_mode:
-            needed_bots = max(1, MAX_PARTICIPANTS - active_human_participants)
-            for i in range(needed_bots):
-                bot_id = f"bot_{i}"
-                bot_idx = active_human_participants + i
-                prev_b = prev_bot_map.get(bot_id, {})
-                b_score = prev_b.get("score", 0) if carry_scores else 0
-                b_elim = bool(prev_b.get("eliminated", False)) if carry_scores else False
-                self.bots.append(
-                    self.make_entity(
-                        bot_id,
-                        BOT_NAMES[i % len(BOT_NAMES)],
-                        True,
-                        False,
-                        bot_idx,
-                        prev_score=b_score,
-                        prev_eliminated=b_elim,
-                        is_observer=False,
-                    )
-                )
+        self.sync_bots(carry_scores=carry_scores)
 
-        total_participants = max(2, active_human_participants + len(self.bots))
+        total_participants = max(1, active_human_participants + len(self.bots))
         self.setup_round_arena(total_participants)
         self.phase = "STAGE_LOADING"
         self.timer = STAGE_LOADING_DURATION
@@ -614,7 +624,7 @@ class GameRoom:
 
 
 rooms: Dict[str, GameRoom] = {
-    "MAIN": GameRoom("MAIN", "Lobby Utama", is_bot_mode=False, host_id=None),
+    "MAIN": GameRoom("MAIN", "Lobby Utama", is_bot_mode=False, host_id=None, desired_bot_count=8),
 }
 
 
@@ -624,6 +634,7 @@ def get_rooms_summary() -> List[dict]:
             "roomCode": code,
             "roomName": r.room_name,
             "onlinePlayers": len(r.get_active_human_players()),
+            "botCount": len(r.bots),
             "playerNames": [p.get("name", "") for p in r.get_active_human_players() if p.get("name")],
             "minPlayers": MIN_ONLINE_PLAYERS,
             "phase": r.phase,
@@ -1084,7 +1095,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         clamp_to_card_area(ent)
 
     if r.mode_index == 1 and r.phase == "PLAYING":
-        # 1. Rintangan berputar
         for sw in r.sweepers:
             if ent["z"] > 24.0:
                 continue
@@ -1107,7 +1117,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.18
                 r.emit_fx("hit", cx, cy, sw["color"])
 
-        # 2. Tembok menjepit
         for sq in r.squeeze_walls:
             half_w = sq["width"] * 0.5 + ent["radius"]
             if abs(ent["x"] - sq["cx"]) < half_w:
@@ -1124,13 +1133,11 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                     ent["slipTimer"] = 0.45
                     r.emit_fx("hit", ent["x"], bot_edge, "#FF595E")
 
-        # 3. Jembatan kecil
         if STAGE1_BRIDGE["xStart"] <= ent["x"] <= STAGE1_BRIDGE["xEnd"] and ent["z"] == 0.0:
             if ent["y"] < STAGE1_BRIDGE["yMin"] or ent["y"] > STAGE1_BRIDGE["yMax"]:
                 respawn_to_checkpoint(r, ent)
                 return
 
-        # 4. Tanjakan dengan batu jatuh
         for bld in r.falling_boulders:
             if ent["z"] > 24.0:
                 continue
@@ -1147,7 +1154,6 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
                 ent["stunTimer"] = 0.14
                 r.emit_fx("hit", bld["x"], bld["y"], "#FF9F1C")
 
-        # 5. Lantai berputar dengan rintangan tiang-tiang
         for pil in r.turntable_pillars:
             if ent["z"] > 24.0:
                 continue
@@ -1283,7 +1289,6 @@ async def room_loop(r: GameRoom) -> None:
             human_list = list(r.players.values())
             active_humans = r.get_active_human_players()
 
-            # Bersihkan bot arena kosong setelah 90 detik tanpa pemain
             if r.is_bot_mode and not r.clients:
                 if r.empty_since is None:
                     r.empty_since = start_t
@@ -1306,7 +1311,7 @@ async def room_loop(r: GameRoom) -> None:
                     r.players[r.host_id]["eliminated"] = True
 
                 if r.phase == "LOBBY":
-                    pass
+                    r.sync_bots(carry_scores=True)
 
                 elif r.phase == "STAGE_LOADING":
                     r.loading_elapsed += DT
@@ -1565,6 +1570,8 @@ async def room_loop(r: GameRoom) -> None:
                     "roomCode": r.room_code,
                     "roomName": r.room_name,
                     "isBotMode": r.is_bot_mode,
+                    "botCount": len(r.bots),
+                    "desiredBotCount": r.desired_bot_count,
                     "maxParticipants": MAX_PARTICIPANTS,
                     "minPlayers": MIN_ONLINE_PLAYERS,
                     "activePlayerCount": len(active_humans),
@@ -1657,6 +1664,7 @@ def _cleanup_client_from_room(room: GameRoom | None, client_id: str) -> None:
         if room.host_id and room.host_id in room.players:
             room.players[room.host_id]["isAdmin"] = True
             room.players[room.host_id]["isObserver"] = True
+    room.sync_bots(carry_scores=True)
 
 
 @app.websocket("/ws")
@@ -1727,6 +1735,7 @@ async def websocket_endpoint(ws: WebSocket):
                     is_observer=final_admin,
                 )
                 current_room.clients[client_id] = ws
+                current_room.sync_bots(carry_scores=True)
                 if current_room.phase == "STAGE_LOADING":
                     current_room.loading_ready_ids.add(client_id)
 
@@ -1746,56 +1755,6 @@ async def websocket_endpoint(ws: WebSocket):
                     }
                 )
 
-            elif msg_type == "play_bots":
-                raw_name = str(msg.get("name", "Player"))
-                admin_flag = (
-                    bool(msg.get("isAdmin", False))
-                    or bool(msg.get("isObserver", False))
-                    or raw_name.strip().lower().startswith("admin")
-                )
-                clean_name = "Admin" if admin_flag else (re.sub(r"[<>]", "", raw_name).strip()[:14] or "Player")
-
-                bot_code = f"BOT{random.randint(1000, 9999)}"
-                bot_room = GameRoom(
-                    bot_code,
-                    f"Bot Arena {bot_code}",
-                    is_bot_mode=True,
-                    host_id=client_id if admin_flag else None,
-                )
-                bot_room.mode_index = 1
-                bot_room.round_number = 1
-                rooms[bot_code] = bot_room
-                asyncio.create_task(room_loop(bot_room))
-
-                _cleanup_client_from_room(current_room, client_id)
-                current_room = bot_room
-                ent = current_room.make_entity(
-                    client_id,
-                    clean_name,
-                    False,
-                    admin_flag,
-                    0,
-                    is_observer=admin_flag,
-                )
-                current_room.players[client_id] = ent
-                current_room.clients[client_id] = ws
-                current_room.reset_round(carry_scores=False)
-
-                await ws.send_json(
-                    {
-                        "type": "joined",
-                        "id": client_id,
-                        "name": clean_name,
-                        "roomCode": current_room.room_code,
-                        "roomName": current_room.room_name,
-                        "isBotMode": True,
-                        "isAdmin": admin_flag,
-                        "isObserver": admin_flag,
-                        "isHost": admin_flag,
-                        "world": WORLD,
-                    }
-                )
-
             elif msg_type in ("create_and_join", "join"):
                 raw_name = str(msg.get("name", ""))
                 is_admin = (
@@ -1803,6 +1762,7 @@ async def websocket_endpoint(ws: WebSocket):
                     or bool(msg.get("isObserver", False))
                     or raw_name.strip().lower().startswith("admin")
                 )
+                req_bot_count = msg.get("botCount")
 
                 if msg_type == "create_and_join":
                     raw_code = str(msg.get("roomCode", "")).upper()
@@ -1813,22 +1773,26 @@ async def websocket_endpoint(ws: WebSocket):
                         re.sub(r"[<>]", "", str(msg.get("roomName", f"Lobby {clean_code}"))).strip()[:20]
                         or f"Lobby {clean_code}"
                     )
+                    init_bots = int(req_bot_count) if req_bot_count is not None else 8
                     new_r = GameRoom(
                         clean_code,
                         room_title,
                         is_bot_mode=False,
-                        host_id=client_id if is_admin else None,
+                        host_id=client_id,
+                        desired_bot_count=init_bots,
                     )
                     rooms[clean_code] = new_r
                     asyncio.create_task(room_loop(new_r))
                 else:
                     clean_code = re.sub(r"[^A-Z0-9]", "", str(msg.get("roomCode", "MAIN")).upper())[:8] or "MAIN"
                     if clean_code not in rooms or rooms[clean_code].is_bot_mode:
+                        init_bots = int(req_bot_count) if req_bot_count is not None else 8
                         new_r = GameRoom(
                             clean_code,
                             f"Lobby {clean_code}",
                             is_bot_mode=False,
-                            host_id=client_id if is_admin else None,
+                            host_id=client_id,
+                            desired_bot_count=init_bots,
                         )
                         rooms[clean_code] = new_r
                         asyncio.create_task(room_loop(new_r))
@@ -1858,6 +1822,7 @@ async def websocket_endpoint(ws: WebSocket):
                     is_observer=final_admin,
                 )
                 current_room.clients[client_id] = ws
+                current_room.sync_bots(carry_scores=True)
 
                 await ws.send_json(
                     {
@@ -1874,11 +1839,28 @@ async def websocket_endpoint(ws: WebSocket):
                     }
                 )
 
+            elif msg_type == "set_bot_count" and current_room:
+                p = current_room.players.get(client_id)
+                is_authorized = (client_id == current_room.host_id) or bool(p and p.get("isAdmin"))
+                if is_authorized and current_room.phase == "LOBBY":
+                    try:
+                        val = int(msg.get("botCount", 0))
+                    except (TypeError, ValueError):
+                        val = 0
+                    current_room.set_desired_bot_count(val, carry_scores=True)
+
             elif msg_type == "start_game" and current_room:
                 p = current_room.players.get(client_id)
                 is_authorized = (client_id == current_room.host_id) or bool(p and p.get("isAdmin"))
-                active_player_cnt = len(current_room.get_active_human_players())
-                if is_authorized and current_room.phase == "LOBBY" and active_player_cnt >= MIN_ONLINE_PLAYERS:
+                if "botCount" in msg and msg.get("botCount") is not None:
+                    try:
+                        current_room.set_desired_bot_count(int(msg.get("botCount", 0)), carry_scores=True)
+                    except (TypeError, ValueError):
+                        pass
+
+                human_cnt = len(current_room.get_active_human_players())
+                total_participants = human_cnt + len(current_room.bots)
+                if is_authorized and current_room.phase == "LOBBY" and total_participants >= MIN_ONLINE_PLAYERS:
                     selected_mode = msg.get("modeIndex")
                     if selected_mode in (1, 2, 3, 4):
                         current_room.mode_index = int(selected_mode)
