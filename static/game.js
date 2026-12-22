@@ -11,6 +11,24 @@ const MAX_BOTS = 30;
 const ROOMS_PER_PAGE = 5;
 const CULL_MARGIN = IS_IOS ? 100 : 160;
 const SESSION_STORAGE_KEY = 'partydash2d_active_session_v3';
+const CLIENT_KEY_STORAGE = 'partydash2d_client_session_key_v1';
+
+function getOrCreateClientSessionKey() {
+  try {
+    let key = localStorage.getItem(CLIENT_KEY_STORAGE);
+    if (!key) {
+      key = (crypto && crypto.randomUUID)
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+        : `ck_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(CLIENT_KEY_STORAGE, key);
+    }
+    return key;
+  } catch (_) {
+    return '';
+  }
+}
+
+const CLIENT_SESSION_KEY = getOrCreateClientSessionKey();
 
 // Cache teks nama pemain agar WebKit iOS tidak melakukan fillText 30x per frame
 const labelSpriteCache = new Map();
@@ -47,7 +65,6 @@ function getPlayerLabelCanvas(text, isMe, isSlipped) {
     oCtx.fillStyle = 'rgba(29, 45, 68, 0.92)';
     oCtx.fillRect(0, 1, w, h - 2);
   } else if (IS_IOS) {
-    // Sedikit kontras tipis di iOS agar tetap terbaca tanpa shadowBlur mahal
     oCtx.fillStyle = 'rgba(11, 19, 43, 0.42)';
     oCtx.fillRect(1, 2, w - 2, h - 4);
   }
@@ -112,12 +129,10 @@ let eliminatedBannerState = {
   lastPos: null
 };
 
-// Hanya true untuk Admin / Observer (Host tetap main sebagai Player aktif kecuali centang Join as Admin)
 function isPrivilegedView() {
   return Boolean(isAdminMode || isObserverMode);
 }
 
-// Kunci viewport agar langsung pas ke layar HP tanpa scroll/geser
 (function enforceMobileViewportFit() {
   let vpMeta = document.querySelector('meta[name="viewport"]');
   if (!vpMeta) {
@@ -260,14 +275,12 @@ function isRound1Finished(ent) {
   return false;
 }
 
-// ============================================================================
-// PERSISTENSI SESI AKTIF (SELALU DEFAULT PLAYER KECUALI EXPLICIT ADMIN)
-// ============================================================================
 function saveActiveSession(data) {
   try {
     sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
       roomCode: data.roomCode || '',
       name: data.name || 'Player',
+      sessionKey: CLIENT_SESSION_KEY,
       isAdmin: Boolean(data.isAdmin),
       isObserver: Boolean(data.isObserver || data.isAdmin),
       savedAt: Date.now()
@@ -297,9 +310,6 @@ function clearActiveSession() {
   } catch (_) {}
 }
 
-// ============================================================================
-// ANALOG STATE & LAYOUT KONTROLER SIMETRIS (KIRI BAWAH & KANAN BAWAH)
-// ============================================================================
 const CONTROLLER_SIDE_MARGIN = 92;
 const CONTROLLER_BOTTOM_MARGIN = 92;
 
@@ -453,7 +463,6 @@ function resizeCanvas() {
   const vv = window.visualViewport;
   const w = vv ? Math.round(vv.width) : window.innerWidth;
   const h = vv ? Math.round(vv.height) : window.innerHeight;
-  // Di iOS DPR tetap 1x CSS pixel (bukan Retina 3x) agar GPU Canvas 2D tidak merender 9x piksel
   canvas.width = w || window.innerWidth || 800;
   canvas.height = h || window.innerHeight || 600;
   if (ctx) {
@@ -472,9 +481,6 @@ if (window.visualViewport) {
 }
 resizeCanvas();
 
-// ============================================================================
-// POP-UP NOTIFIKASI ("ROOM TIDAK DITEMUKAN", DLL)
-// ============================================================================
 const popupBackdrop = document.createElement('div');
 popupBackdrop.id = 'custom-popup-modal';
 popupBackdrop.style.cssText = `
@@ -533,9 +539,6 @@ popupBackdrop.addEventListener('click', (e) => {
   if (e.target === popupBackdrop) hidePopupAlert();
 });
 
-// ============================================================================
-// PEROMBAKAN MENU UTAMA (HANYA NAMA & NAMA ROOM, MASUK/BUAT ROOM, LIST + PAGINATION)
-// ============================================================================
 const menuNoticeEl = document.createElement('div');
 menuNoticeEl.id = 'menu-notice-banner';
 menuNoticeEl.style.cssText = `
@@ -724,9 +727,6 @@ function roomExistsByName(targetRoomName) {
   });
 }
 
-// ============================================================================
-// KONTROL LOBBY (CHECKBOX JOIN AS ADMIN + JUMLAH BOT DEFAULT 0 MAX 30)
-// ============================================================================
 let lobbyBotCountInput = null;
 let lobbyApplyBotBtn = null;
 let lobbyJoinAsAdminCheckbox = null;
@@ -901,7 +901,7 @@ function initLobbyControls() {
 initLobbyControls();
 
 // ============================================================================
-// SISTEM MUSIK LOOPING (BGM) DARI /static/ (.mp3) + PRELOAD & AUTO PAUSE
+// SISTEM MUSIK LOOPING (BGM)
 // ============================================================================
 const BGM_TRACKS = {
   menu: '/static/menuutama.mp3',
@@ -922,7 +922,7 @@ let currentBgmKey = null;
 const bgmPreloadCache = {};
 
 function preloadBgmTrack(trackKey) {
-  if (IS_IOS) return; // Safari iOS membatasi multi-Audio stream; hindari preload ganda
+  if (IS_IOS) return;
   const src = BGM_TRACKS[trackKey];
   if (!src) return;
   if (!bgmPreloadCache[trackKey]) {
@@ -1440,22 +1440,33 @@ function updateStageLoadingAndEliminated(dt, meEnt) {
 }
 
 // ============================================================================
-// KONFIGURASI & SLICER SPRITE SHEET + VARIASI WARNA CLIENT-SIDE (HP & PC AMAN)
+// KONFIGURASI & SLICER SPRITE SHEET + SINKRONISASI WARNA DARI SERVER
 // ============================================================================
 const SPRITE_SHEET_URL = '/static/lantern_sheet.png';
 
 const PLAYER_COLOR_PALETTES = [
-  { name: 'Original',  atop: null,                        multiply: null,                        badge: '#FFCA3A' },
-  { name: 'Merah',     atop: 'rgba(255, 59, 68, 0.45)',   multiply: 'rgba(255, 95, 109, 0.45)',  badge: '#FF3B44' },
-  { name: 'Cyan',      atop: 'rgba(0, 229, 255, 0.42)',   multiply: 'rgba(0, 200, 255, 0.42)',   badge: '#00E5FF' },
-  { name: 'Hijau',     atop: 'rgba(76, 217, 100, 0.44)',  multiply: 'rgba(110, 231, 106, 0.42)', badge: '#4CD964' },
-  { name: 'Ungu',      atop: 'rgba(175, 82, 222, 0.46)',  multiply: 'rgba(191, 90, 242, 0.44)',  badge: '#AF52DE' },
-  { name: 'Oranye',    atop: 'rgba(255, 149, 0, 0.45)',   multiply: 'rgba(255, 159, 10, 0.44)',  badge: '#FF9500' },
-  { name: 'Pink',      atop: 'rgba(255, 45, 149, 0.44)',  multiply: 'rgba(255, 105, 180, 0.42)', badge: '#FF2D95' },
-  { name: 'Kuning',    atop: 'rgba(255, 225, 40, 0.44)',  multiply: 'rgba(255, 214, 10, 0.42)',  badge: '#FFE128' },
-  { name: 'Biru Tua',  atop: 'rgba(30, 110, 255, 0.46)',  multiply: 'rgba(50, 130, 255, 0.44)',  badge: '#1E6EFF' },
-  { name: 'Mint',      atop: 'rgba(29, 233, 182, 0.42)',  multiply: 'rgba(64, 224, 208, 0.40)',  badge: '#1DE9B6' }
+  { name: 'Original',  hex: '#FFCA3A', atop: null,                        multiply: null,                        badge: '#FFCA3A' },
+  { name: 'Merah',     hex: '#FF595E', atop: 'rgba(255, 59, 68, 0.45)',   multiply: 'rgba(255, 95, 109, 0.45)',  badge: '#FF595E' },
+  { name: 'Cyan',      hex: '#00BBF9', atop: 'rgba(0, 229, 255, 0.42)',   multiply: 'rgba(0, 200, 255, 0.42)',   badge: '#00BBF9' },
+  { name: 'Hijau',     hex: '#8AC926', atop: 'rgba(76, 217, 100, 0.44)',  multiply: 'rgba(110, 231, 106, 0.42)', badge: '#8AC926' },
+  { name: 'Ungu',      hex: '#6A4C93', atop: 'rgba(175, 82, 222, 0.46)',  multiply: 'rgba(191, 90, 242, 0.44)',  badge: '#6A4C93' },
+  { name: 'Oranye',    hex: '#FF924C', atop: 'rgba(255, 149, 0, 0.45)',   multiply: 'rgba(255, 159, 10, 0.44)',  badge: '#FF924C' },
+  { name: 'Pink',      hex: '#F15BB5', atop: 'rgba(255, 45, 149, 0.44)',  multiply: 'rgba(255, 105, 180, 0.42)', badge: '#F15BB5' },
+  { name: 'Biru Tua',  hex: '#1982C4', atop: 'rgba(30, 110, 255, 0.46)',  multiply: 'rgba(50, 130, 255, 0.44)',  badge: '#1982C4' },
+  { name: 'Mint',      hex: '#00F5D4', atop: 'rgba(29, 233, 182, 0.42)',  multiply: 'rgba(64, 224, 208, 0.40)',  badge: '#00F5D4' }
 ];
+
+const SERVER_HEX_TO_SLOT = {
+  '#FF595E': 1,
+  '#1982C4': 7,
+  '#6A4C93': 4,
+  '#FF924C': 5,
+  '#00BBF9': 2,
+  '#F15BB5': 6,
+  '#8AC926': 3,
+  '#FFCA3A': 0,
+  '#00F5D4': 8
+};
 
 const DEFAULT_CARD_BOUNDS = {
   minX: 552.0,
@@ -1596,7 +1607,6 @@ function sliceSpriteSheet(img) {
     spriteBank.run.length > 0 &&
     spriteBank.punch.length > 0;
 
-  // Pre-warm cache warna di iOS saat lobby/menu agar tidak lag saat spawn 30 karakter
   if (IS_IOS && spriteBank.loaded) {
     for (let s = 1; s < PLAYER_COLOR_PALETTES.length; s++) {
       for (let f = 0; f < spriteBank.walk.length; f++) getColoredSpriteFrame('walk', f, s);
@@ -1613,9 +1623,19 @@ spriteSheetImg.crossOrigin = 'anonymous';
 spriteSheetImg.onload = () => sliceSpriteSheet(spriteSheetImg);
 spriteSheetImg.src = SPRITE_SHEET_URL;
 
-function getColorSlotForEntity(ent, slotIndex = null) {
-  if (typeof slotIndex === 'number' && slotIndex >= 0) {
-    return slotIndex % PLAYER_COLOR_PALETTES.length;
+function hexToRgb(hex) {
+  if (!hex || typeof hex !== 'string') return null;
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 6) return null;
+  const n = parseInt(clean, 16);
+  if (Number.isNaN(n)) return null;
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function getColorSlotForEntity(ent) {
+  const rawColor = ent && typeof ent.color === 'string' ? ent.color.trim().toUpperCase() : '';
+  if (rawColor && Object.prototype.hasOwnProperty.call(SERVER_HEX_TO_SLOT, rawColor)) {
+    return SERVER_HEX_TO_SLOT[rawColor];
   }
   const seedStr = String((ent && (ent.id || ent.name)) || '0');
   let hash = 0;
@@ -1630,7 +1650,7 @@ function getPaletteForSlot(slotIdx) {
   return PLAYER_COLOR_PALETTES[idx];
 }
 
-function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0) {
+function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0, customHex = null) {
   const list = spriteBank[animType] && spriteBank[animType].length > 0
     ? spriteBank[animType]
     : (spriteBank.walk.length > 0 ? spriteBank.walk : null);
@@ -1638,11 +1658,28 @@ function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0) {
 
   const safeIdx = ((frameIdx % list.length) + list.length) % list.length;
   const baseFrame = list[safeIdx];
+
+  const normHex = (typeof customHex === 'string' && /^#[0-9A-Fa-f]{6}$/.test(customHex.trim()))
+    ? customHex.trim().toUpperCase()
+    : null;
   const palette = getPaletteForSlot(slotIdx);
 
-  if (!palette || !palette.atop) return baseFrame;
+  let atopStyle = palette ? palette.atop : null;
+  let multiplyStyle = palette ? palette.multiply : null;
+  let cacheTag = `slot${slotIdx}`;
 
-  const cacheKey = `${animType}_${safeIdx}_slot${slotIdx}`;
+  if (normHex && !Object.prototype.hasOwnProperty.call(SERVER_HEX_TO_SLOT, normHex)) {
+    const rgb = hexToRgb(normHex);
+    if (rgb) {
+      atopStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.44)`;
+      multiplyStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.42)`;
+      cacheTag = `hex_${normHex}`;
+    }
+  }
+
+  if (!atopStyle) return baseFrame;
+
+  const cacheKey = `${animType}_${safeIdx}_${cacheTag}`;
   if (spriteBank.tintedCache.has(cacheKey)) {
     return spriteBank.tintedCache.get(cacheKey);
   }
@@ -1655,12 +1692,12 @@ function getColoredSpriteFrame(animType, frameIdx, slotIdx = 0) {
   oCtx.drawImage(baseFrame, 0, 0);
 
   oCtx.globalCompositeOperation = 'source-atop';
-  oCtx.fillStyle = palette.atop;
+  oCtx.fillStyle = atopStyle;
   oCtx.fillRect(0, 0, out.width, out.height);
 
-  if (palette.multiply) {
+  if (multiplyStyle) {
     oCtx.globalCompositeOperation = 'multiply';
-    oCtx.fillStyle = palette.multiply;
+    oCtx.fillStyle = multiplyStyle;
     oCtx.fillRect(0, 0, out.width, out.height);
   }
 
@@ -1718,9 +1755,6 @@ function syncOnlinePanelVisibility(state = serverState) {
   }
 }
 
-// ============================================================================
-// TOMBOL LEAVE GAME (OTOMATIS ELIMINATED) & KEMBALI KE MENU UTAMA
-// ============================================================================
 function eliminateAndLeaveToMainMenu() {
   const wasPlayingMatch = Boolean(
     myId &&
@@ -1894,7 +1928,7 @@ playerMarkerBadge.style.cssText = `
   box-shadow: 0 4px 12px rgba(0,0,0,0.25);
   pointer-events: none;
 `;
-playerMarkerBadge.innerHTML = `<span style="width:12px;height:12px;border-radius:50%;background:#FFCA3A;border:2px solid #00F5D4;display:inline-block;"></span><span id="player-marker-text">KAMU</span>`;
+playerMarkerBadge.innerHTML = `<span id="player-marker-dot" style="width:12px;height:12px;border-radius:50%;background:#FFCA3A;border:2px solid #00F5D4;display:inline-block;"></span><span id="player-marker-text">KAMU</span>`;
 document.body.appendChild(playerMarkerBadge);
 
 let lastMarkerText = '';
@@ -1902,6 +1936,7 @@ let lastMarkerVisible = false;
 
 function updatePlayerMarkerBadge(meEnt) {
   const txtEl = document.getElementById('player-marker-text');
+  const dotEl = document.getElementById('player-marker-dot');
   if (!txtEl) return;
   if (!myId || (serverState && serverState.phase === 'PODIUM')) {
     if (lastMarkerVisible) {
@@ -1909,6 +1944,10 @@ function updatePlayerMarkerBadge(meEnt) {
       lastMarkerVisible = false;
     }
     return;
+  }
+
+  if (dotEl && meEnt && meEnt.color) {
+    dotEl.style.background = meEnt.color;
   }
 
   let nextText = '';
@@ -2364,7 +2403,7 @@ function renderLobby(state) {
     isHost,
     desiredJoinAsAdmin,
     enoughParticipants,
-    roster: roster.map(p => [p.id, p.name, p.isAdmin, p.isHost])
+    roster: roster.map(p => [p.id, p.name, p.isAdmin, p.isHost, p.color])
   });
 
   if (lobbySig !== lastLobbySig) {
@@ -2381,7 +2420,10 @@ function renderLobby(state) {
         ? roster
           .map(p => `
             <li class="lobby-player-row">
-              <span>${p.name}${p.id === myId ? ' (KAMU)' : ''}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span style="width:10px;height:10px;border-radius:50%;background:${p.color || '#FFCA3A'};border:1.5px solid #1D2D44;display:inline-block;"></span>
+                ${p.name}${p.id === myId ? ' (KAMU)' : ''}
+              </span>
               <span class="host-badge">${p.isAdmin ? 'ADMIN' : (p.isHost ? 'HOST' : 'PLAYER')}</span>
             </li>
           `)
@@ -2464,12 +2506,12 @@ function getWinnerAvatarHtml(winnerItem) {
     return `<div style="width:96px;height:96px;border-radius:50%;background:#FFCA3A;border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:900;color:#1D2D44;">1</div>`;
   }
   const slotIdx = getColorSlotForEntity(winnerItem);
-  const frame = getColoredSpriteFrame('walk', 0, slotIdx);
+  const frame = getColoredSpriteFrame('walk', 0, slotIdx, winnerItem.color);
   if (frame) {
     return `<img src="${frame.toDataURL()}" alt="${winnerItem.name}" style="width:112px;height:112px;object-fit:contain;filter:drop-shadow(0 6px 0 rgba(29,45,68,0.35));" />`;
   }
-  const pal = getPaletteForSlot(slotIdx);
-  return `<div style="width:104px;height:104px;border-radius:50%;background:${pal.badge};border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;color:#1D2D44;">${(winnerItem.name || 'W')[0].toUpperCase()}</div>`;
+  const badgeColor = winnerItem.color || getPaletteForSlot(slotIdx).badge;
+  return `<div style="width:104px;height:104px;border-radius:50%;background:${badgeColor};border:4px solid #1D2D44;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;color:#1D2D44;">${(winnerItem.name || 'W')[0].toUpperCase()}</div>`;
 }
 
 function renderPodium(state) {
@@ -2550,7 +2592,7 @@ let lastToneTime = 0;
 function playTone(type) {
   if (isStageLoadingActive() || isAppInBackground() || isPrivilegedView()) return;
   const nowMs = performance.now();
-  if (IS_IOS && nowMs - lastToneTime < 75) return; // Cegah spam oscillator di WebKit iOS
+  if (IS_IOS && nowMs - lastToneTime < 75) return;
   lastToneTime = nowMs;
 
   try {
@@ -2633,7 +2675,7 @@ function sendInput() {
     clearAllInputs();
   }
   const pkt = JSON.stringify({ type: 'input', ...input });
-  if (pkt === lastInputPacket) return; // Hindari kirim paket input duplikat di iOS
+  if (pkt === lastInputPacket) return;
   lastInputPacket = pkt;
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
@@ -2673,6 +2715,7 @@ function buildJoinPayload(actionType, extra = {}) {
   return {
     type: actionType,
     name: nameVal,
+    sessionKey: CLIENT_SESSION_KEY,
     roomName: codeVal,
     isAdmin: false,
     isObserver: false,
@@ -2752,7 +2795,7 @@ function renderOnlinePlayers(roster) {
   }
   if (!roster || !onlineCount || !onlineList) return;
 
-  const sig = JSON.stringify(roster.map(p => [p.id, p.name, p.status, p.isHost, p.score]));
+  const sig = JSON.stringify(roster.map(p => [p.id, p.name, p.status, p.isHost, p.score, p.color]));
   if (sig === lastOnlineRosterSig) return;
   lastOnlineRosterSig = sig;
 
@@ -2764,7 +2807,10 @@ function renderOnlinePlayers(roster) {
       const meTag = p.id === myId ? '*' : '';
       return `
         <li class="online-item">
-          <span>${p.name}${meTag}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="width:9px;height:9px;border-radius:50%;background:${p.color || '#FFCA3A'};border:1px solid #1D2D44;display:inline-block;"></span>
+            ${p.name}${meTag}
+          </span>
           <span class="${badgeClass}">${badgeText}</span>
         </li>`;
     })
@@ -2857,6 +2903,7 @@ function connectSocket() {
         type: 'reconnect_room',
         roomCode: saved.roomCode,
         name: saved.name,
+        sessionKey: saved.sessionKey || CLIENT_SESSION_KEY,
         isAdmin: forceAdmin,
         isObserver: forceAdmin,
         forcePlayer: !forceAdmin
@@ -3213,25 +3260,10 @@ function handleState(state) {
     activeIds.add(ent.id);
   }
 
-  const usedSlots = new Set(
-    Object.entries(renderEntities)
-      .filter(([id]) => activeIds.has(id))
-      .map(([, e]) => e.colorSlot)
-      .filter(s => typeof s === 'number')
-  );
-
-  function pickUniqueColorSlot(ent) {
-    for (let s = 0; s < PLAYER_COLOR_PALETTES.length; s++) {
-      if (!usedSlots.has(s)) {
-        usedSlots.add(s);
-        return s;
-      }
-    }
-    return getColorSlotForEntity(ent);
-  }
-
   for (const ent of state.entities || []) {
     if (!activeIds.has(ent.id)) continue;
+
+    const syncedSlot = getColorSlotForEntity(ent);
 
     if (!renderEntities[ent.id]) {
       renderEntities[ent.id] = {
@@ -3242,7 +3274,7 @@ function handleState(state) {
         animTimer: Math.random() * 10,
         punchProgress: 0,
         punchActive: false,
-        colorSlot: pickUniqueColorSlot(ent)
+        colorSlot: syncedSlot
       };
     } else {
       const re = renderEntities[ent.id];
@@ -3265,9 +3297,7 @@ function handleState(state) {
         }
       }
 
-      if (typeof re.colorSlot !== 'number') {
-        re.colorSlot = pickUniqueColorSlot(ent);
-      }
+      re.colorSlot = syncedSlot;
       Object.assign(re, ent);
       clampEntityToRound3Bounds(re, state);
     }
@@ -3638,7 +3668,6 @@ function drawArena() {
   const bounds = getViewBounds();
   const vr = getVisibleWorldRect();
 
-  // Ombak & pelampung dekoratif hanya di-render pada PC/Android (dimatikan di iOS agar 60 FPS stabil)
   if (!adminLite && !IS_IOS) {
     const startGx = Math.max(40, Math.floor(vr.minX / 220) * 220);
     const endGx = Math.min(bounds.w, vr.maxX);
@@ -4129,12 +4158,11 @@ function drawCharacter(ent, dt) {
   const pos = toViewPos(ent.rx, ent.ry);
   const bodyY = -ent.rz * 0.85;
 
-  // Gunakan transformasi langsung tanpa ctx.save()/restore() ekstra yang mahal di WebKit iOS
   ctx.save();
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(pos.vx - camera.x, pos.vy - camera.y);
 
-  const slotIdx = typeof ent.colorSlot === 'number' ? ent.colorSlot : getColorSlotForEntity(ent);
+  const slotIdx = getColorSlotForEntity(ent);
   const palette = getPaletteForSlot(slotIdx);
 
   if (!adminLite) {
@@ -4151,14 +4179,14 @@ function drawCharacter(ent, dt) {
 
   if (isMe) {
     const pulse = 1 + Math.sin(animClock * 8) * 0.1;
-    ctx.strokeStyle = '#FFCA3A';
+    ctx.strokeStyle = ent.color || '#FFCA3A';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(0, bodyY + 4, ((ent.radius || 22) + 18) * pulse, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  const spriteFrame = getColoredSpriteFrame(animState, frameIndex, slotIdx);
+  const spriteFrame = getColoredSpriteFrame(animState, frameIndex, slotIdx, ent.color);
   const targetHeight = 66;
   const movingLeft = (ent.vx || 0) < -10 || (Math.cos(ent.facing || 0) < -0.25 && (ent.vx || 0) <= 10);
   const dirSign = movingLeft ? -1 : 1;
@@ -4177,7 +4205,7 @@ function drawCharacter(ent, dt) {
     ctx.drawImage(spriteFrame, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
   } else {
-    ctx.fillStyle = palette.badge || '#4CC9F0';
+    ctx.fillStyle = ent.color || palette.badge || '#4CC9F0';
     ctx.beginPath();
     ctx.arc(lungeX, bodyY, ent.radius || 22, 0, Math.PI * 2);
     ctx.fill();
@@ -4190,7 +4218,7 @@ function drawCharacter(ent, dt) {
 
   if (isMe) {
     const bobArrow = Math.sin(animClock * 7) * 3;
-    ctx.fillStyle = '#FFCA3A';
+    ctx.fillStyle = ent.color || '#FFCA3A';
     ctx.strokeStyle = '#1D2D44';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -4206,7 +4234,6 @@ function drawCharacter(ent, dt) {
   const slipTag = (!adminLite && ent.slipTimer) ? ' [TERPLESET]' : '';
   const label = `${ent.name}${suffix}${slipTag} · ${ent.score}p`;
 
-  // Render label nama memakai offscreen sprite cache (sangat cepat di iOS WebKit)
   const labelCanvas = getPlayerLabelCanvas(label, isMe, Boolean(!adminLite && ent.slipTimer));
   ctx.drawImage(labelCanvas, -labelCanvas.width * 0.5, topHeadY - 15);
 
@@ -4230,7 +4257,7 @@ function drawPodiumSideWalkers(dt) {
 
   const drawSideWalker = (item, xPos, yPos, flipHoriz) => {
     const slotIdx = getColorSlotForEntity(item);
-    const frame = getColoredSpriteFrame('walk', walkFrame, slotIdx);
+    const frame = getColoredSpriteFrame('walk', walkFrame, slotIdx, item.color);
     const bob = adminLite ? 0 : Math.abs(Math.sin(animClock * 9)) * 4;
 
     ctx.save();
