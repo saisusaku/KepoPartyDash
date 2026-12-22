@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import math
 import os
 import random
@@ -202,6 +203,17 @@ def parse_requested_admin(msg: dict, raw_name: str) -> bool:
     return raw_name.strip().lower().startswith("admin")
 
 
+def build_style_key(name: str, session_key: str = "", fallback_id: str = "") -> str:
+    clean_session = re.sub(r"[^A-Za-z0-9_-]", "", str(session_key or ""))[:32]
+    clean_name = re.sub(r"\s+", " ", str(name or "")).strip().lower()
+    if clean_session:
+        return f"sess:{clean_session}"
+    if clean_name:
+        digest = hashlib.sha256(clean_name.encode("utf-8")).hexdigest()[:12]
+        return f"name:{digest}"
+    return f"id:{fallback_id}"
+
+
 class GameRoom:
     def __init__(
         self,
@@ -218,6 +230,8 @@ class GameRoom:
         self.desired_bot_count: int = max(0, min(MAX_BOTS, MAX_PARTICIPANTS, int(desired_bot_count)))
         self.clients: Dict[str, WebSocket] = {}
         self.players: Dict[str, dict] = {}
+        self.player_styles: Dict[str, dict] = {}
+        self.style_cursor: int = 0
         self.bots: List[dict] = []
         self.pending_fx: List[dict] = []
         self.just_eliminated_ids: List[str] = []
@@ -264,6 +278,32 @@ class GameRoom:
             if not p.get("isObserver") and not p.get("isAdmin")
         ]
 
+    def get_or_assign_style(self, style_key: str, is_admin: bool = False) -> dict:
+        if is_admin:
+            return {"body": "#FFD166", "accent": "#1D2D44", "hat": "crown"}
+
+        if style_key not in self.player_styles:
+            used_bodies = {
+                st.get("body")
+                for key, st in self.player_styles.items()
+                if not key.startswith("bot_")
+            }
+            chosen = None
+            for offset in range(len(PALETTE)):
+                cand = PALETTE[(self.style_cursor + offset) % len(PALETTE)]
+                if cand["body"] not in used_bodies:
+                    chosen = cand
+                    break
+            if chosen is None:
+                chosen = PALETTE[self.style_cursor % len(PALETTE)]
+            self.style_cursor = (self.style_cursor + 1) % len(PALETTE)
+            self.player_styles[style_key] = {
+                "body": chosen["body"],
+                "accent": chosen["accent"],
+                "hat": chosen["hat"],
+            }
+        return dict(self.player_styles[style_key])
+
     def set_desired_bot_count(self, raw_count: int, carry_scores: bool = False) -> int:
         human_cnt = len(self.get_active_human_players())
         max_bots = max(0, min(MAX_BOTS, MAX_PARTICIPANTS - human_cnt))
@@ -293,6 +333,7 @@ class GameRoom:
                 prev_score=prev.get("score", 0) if carry_scores else 0,
                 prev_eliminated=bool(prev.get("eliminated", False)) if carry_scores else False,
                 is_observer=False,
+                style_key=f"bot_slot:{i}",
             )
             new_bots.append(ent)
         self.bots = new_bots
@@ -534,8 +575,10 @@ class GameRoom:
         prev_score: int = 0,
         prev_eliminated: bool = False,
         is_observer: bool = False,
+        style_key: str | None = None,
     ) -> dict:
-        style = PALETTE[idx % len(PALETTE)]
+        resolved_key = style_key or build_style_key(name, fallback_id=ent_id)
+        style = self.get_or_assign_style(resolved_key, is_admin=is_admin)
         lane_y = WORLD["trackMin"] + 55.0 + ((idx * 50) % (WORLD["trackMax"] - WORLD["trackMin"] - 110))
         start_x = float(WORLD["startPos"] + (idx % 4) * 28)
 
@@ -555,6 +598,7 @@ class GameRoom:
         return {
             "id": ent_id,
             "name": name,
+            "styleKey": resolved_key,
             "isBot": is_bot,
             "isAdmin": is_admin,
             "isObserver": observer_flag,
@@ -583,9 +627,9 @@ class GameRoom:
             "finished": False,
             "score": prev_score,
             "seqIndex": 0,
-            "color": "#FFD166" if is_admin else style["body"],
-            "accent": "#1D2D44" if is_admin else style["accent"],
-            "hat": "crown" if is_admin else style["hat"],
+            "color": style["body"],
+            "accent": style["accent"],
+            "hat": style["hat"],
             "input": empty_input(),
             "aiSeed": random.uniform(0.0, 100.0),
         }
@@ -606,8 +650,7 @@ class GameRoom:
             old_elim = bool(old.get("eliminated", False)) if carry_scores else False
             is_adm = bool(old.get("isAdmin", False))
             is_obs = bool(old.get("isObserver", False)) or is_adm
-            old["isAdmin"] = is_adm
-            old["isObserver"] = is_obs
+            style_key = old.get("styleKey") or build_style_key(old["name"], fallback_id=pid)
             if is_obs:
                 observer_ids.add(pid)
             else:
@@ -621,6 +664,7 @@ class GameRoom:
                 prev_score=old_sc,
                 prev_eliminated=old_elim,
                 is_observer=is_obs,
+                style_key=style_key,
             )
 
         self.sync_bots(carry_scores=carry_scores)
@@ -1548,6 +1592,9 @@ async def room_loop(r: GameRoom) -> None:
                     "isObserver": p.get("isObserver", False),
                     "isHost": p["id"] == r.host_id,
                     "score": p["score"],
+                    "color": p["color"],
+                    "accent": p["accent"],
+                    "hat": p["hat"],
                     "status": (
                         "ADMIN SPEC"
                         if (p.get("isObserver") or p.get("isAdmin"))
@@ -1681,10 +1728,13 @@ def _apply_player_role_in_room(
     as_admin: bool,
     carry_score: int = 0,
     prev_eliminated: bool = False,
+    style_key: str | None = None,
 ) -> dict:
     final_admin = bool(as_admin)
     unique_name, _ = room.make_unique_player_name(name, exclude_id=client_id, is_admin=final_admin)
     idx = len(room.get_active_human_players())
+    existing = room.players.get(client_id, {})
+    resolved_style_key = style_key or existing.get("styleKey") or build_style_key(unique_name, fallback_id=client_id)
     ent = room.make_entity(
         client_id,
         unique_name,
@@ -1694,6 +1744,7 @@ def _apply_player_role_in_room(
         prev_score=carry_score,
         prev_eliminated=prev_eliminated,
         is_observer=final_admin,
+        style_key=resolved_style_key,
     )
     if room.phase in ("COUNTDOWN", "PLAYING") and not final_admin:
         ent["eliminated"] = False
@@ -1739,6 +1790,7 @@ async def websocket_endpoint(ws: WebSocket):
 
                 raw_name = str(msg.get("name", "Player"))
                 is_admin = parse_requested_admin(msg, raw_name)
+                session_key = str(msg.get("sessionKey") or msg.get("clientSessionId") or "")
 
                 _cleanup_client_from_room(current_room, client_id)
                 current_room = target_room
@@ -1749,11 +1801,13 @@ async def websocket_endpoint(ws: WebSocket):
                     re.sub(r"[<>]", "", raw_name).strip()[:14]
                     or ("Admin" if is_admin else "Player")
                 )
+                style_key = build_style_key(sanitized_name, session_key=session_key, fallback_id=client_id)
                 ent = _apply_player_role_in_room(
                     current_room,
                     client_id,
                     sanitized_name,
                     as_admin=is_admin,
+                    style_key=style_key,
                 )
                 current_room.clients[client_id] = ws
                 if current_room.phase == "STAGE_LOADING":
@@ -1766,6 +1820,9 @@ async def websocket_endpoint(ws: WebSocket):
                         "type": "joined",
                         "id": client_id,
                         "name": ent["name"],
+                        "color": ent["color"],
+                        "accent": ent["accent"],
+                        "hat": ent["hat"],
                         "roomCode": current_room.room_code,
                         "roomName": current_room.room_name,
                         "isBotMode": current_room.is_bot_mode,
@@ -1780,6 +1837,7 @@ async def websocket_endpoint(ws: WebSocket):
             elif msg_type in ("create_and_join", "join"):
                 raw_name = str(msg.get("name", ""))
                 is_admin = parse_requested_admin(msg, raw_name)
+                session_key = str(msg.get("sessionKey") or msg.get("clientSessionId") or "")
                 req_bot_count = msg.get("botCount")
                 raw_code = str(msg.get("roomCode", "")).upper()
                 clean_code = re.sub(r"[^A-Z0-9]", "", raw_code)[:12]
@@ -1831,11 +1889,13 @@ async def websocket_endpoint(ws: WebSocket):
                     current_room.host_id = client_id
 
                 sanitized_name = re.sub(r"[<>]", "", raw_name).strip()[:14] or ("Admin" if is_admin else "Player")
+                style_key = build_style_key(sanitized_name, session_key=session_key, fallback_id=client_id)
                 ent = _apply_player_role_in_room(
                     current_room,
                     client_id,
                     sanitized_name,
                     as_admin=is_admin,
+                    style_key=style_key,
                 )
                 current_room.clients[client_id] = ws
                 is_host = current_room.host_id == client_id
@@ -1845,6 +1905,9 @@ async def websocket_endpoint(ws: WebSocket):
                         "type": "joined",
                         "id": client_id,
                         "name": ent["name"],
+                        "color": ent["color"],
+                        "accent": ent["accent"],
+                        "hat": ent["hat"],
                         "roomCode": current_room.room_code,
                         "roomName": current_room.room_name,
                         "isBotMode": False,
@@ -1862,6 +1925,7 @@ async def websocket_endpoint(ws: WebSocket):
                     old_score = int(p.get("score", 0))
                     old_elim = bool(p.get("eliminated", False))
                     old_name = str(p.get("name", "Player"))
+                    old_style_key = p.get("styleKey") or build_style_key(old_name, fallback_id=client_id)
                     if not new_admin and old_name.strip().lower().startswith("admin"):
                         old_name = "Player"
                     ent = _apply_player_role_in_room(
@@ -1871,12 +1935,16 @@ async def websocket_endpoint(ws: WebSocket):
                         as_admin=new_admin,
                         carry_score=old_score,
                         prev_eliminated=old_elim,
+                        style_key=old_style_key,
                     )
                     await ws.send_json(
                         {
                             "type": "joined",
                             "id": client_id,
                             "name": ent["name"],
+                            "color": ent["color"],
+                            "accent": ent["accent"],
+                            "hat": ent["hat"],
                             "roomCode": current_room.room_code,
                             "roomName": current_room.room_name,
                             "isBotMode": current_room.is_bot_mode,
@@ -1915,6 +1983,7 @@ async def websocket_endpoint(ws: WebSocket):
                         as_admin=req_adm,
                         carry_score=int(p.get("score", 0)),
                         prev_eliminated=bool(p.get("eliminated", False)),
+                        style_key=p.get("styleKey"),
                     )
 
                 human_cnt = len(current_room.get_active_human_players())
