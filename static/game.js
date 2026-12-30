@@ -1469,10 +1469,10 @@ const SERVER_HEX_TO_SLOT = {
 };
 
 const DEFAULT_CARD_BOUNDS = {
-  minX: 552.0,
-  maxX: 1648.0,
-  minY: 228.0,
-  maxY: 647.0
+  minX: 202.0,
+  maxX: 1298.0,
+  minY: 238.0,
+  maxY: 657.0
 };
 
 const spriteBank = {
@@ -3177,6 +3177,9 @@ let lastBannerState = '';
 
 function handleState(state) {
   serverState = state;
+  if (state.world) {
+    world = state.world;
+  }
   if (typeof state.hostId === 'string' && myId) {
     isHostMode = (state.hostId === myId);
   }
@@ -3700,7 +3703,7 @@ function drawArena() {
       const bobBot = Math.sin(animClock * 3 + bx + 1.5) * 4;
       ctx.fillStyle = '#FF595E';
       ctx.beginPath();
-      ctx.arc(bx + 120, 708 + bobBot, 11, 0, Math.PI * 2);
+      ctx.arc(bx + 120, world.trackMax + 64 + bobBot, 11, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -3864,16 +3867,18 @@ function drawArena() {
     ctx.strokeStyle = '#FFCA3A';
     ctx.stroke();
 
-    if (isRectVisible(1100, 380, 120, trackH)) {
+    const midX = world.width * 0.5;
+    const midY = (world.trackMin + world.trackMax) * 0.5;
+    if (isRectVisible(midX, midY, 120, trackH)) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(1100, world.trackMin + 8);
-      ctx.lineTo(1100, world.trackMax - 8);
+      ctx.moveTo(midX, world.trackMin + 8);
+      ctx.lineTo(midX, world.trackMax - 8);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(1100, 380, 92, 0, Math.PI * 2);
+      ctx.arc(midX, midY, 92, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -3896,10 +3901,10 @@ function drawArena() {
     drawCardPanels(serverState);
   } else if (activeMode === 4) {
     const s4 = (serverState && serverState.stage4Arena) || {
-      cx: 1100,
-      cy: 380,
-      maxRadius: 340,
-      currentRadius: 340,
+      cx: 500,
+      cy: 500,
+      maxRadius: 380,
+      currentRadius: 380,
       totalRings: 5,
       activeRings: 5,
       nextCollapseIn: 5.0
