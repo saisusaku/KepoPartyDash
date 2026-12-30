@@ -29,14 +29,18 @@ MAX_BOTS = 30
 MAX_ENTITIES = MAX_PARTICIPANTS
 MIN_ONLINE_PLAYERS = 1
 
-WORLD = {
-    "width": 4200,
-    "height": 760,
-    "startPos": 150,
-    "finishPos": 3960,
-    "trackMin": 115,
-    "trackMax": 645,
+# Ukuran map yang benar-benar berbeda untuk tiap stage
+STAGE_WORLDS = {
+    1: {"width": 4200, "height": 760, "startPos": 150, "finishPos": 3960, "trackMin": 115, "trackMax": 645},
+    2: {"width": 1900, "height": 820, "startPos": 180, "finishPos": 1720, "trackMin": 100, "trackMax": 720},
+    3: {"width": 1500, "height": 800, "startPos": 750, "finishPos": 750, "trackMin": 110, "trackMax": 710},
+    4: {"width": 1000, "height": 1000, "startPos": 500, "finishPos": 500, "trackMin": 60, "trackMax": 940},
 }
+
+WORLD = STAGE_WORLDS[1]
+
+def get_world(mode_index: int) -> dict:
+    return STAGE_WORLDS.get(int(mode_index or 1), STAGE_WORLDS[1])
 
 # Checkpoint setelah rintangan 2, 3, dan 4 pada Stage 1
 STAGE1_CHECKPOINTS = [
@@ -67,21 +71,22 @@ STAGE1_TURNTABLE = {
     "speed": 0.95,
 }
 
-# Arena Stage 4: lingkaran ber-platform (diameter 5 platform/ring)
+# Arena Stage 4: lingkaran ber-platform (5 platform/ring) tepat di tengah map 1000x1000
 STAGE4_ARENA = {
-    "cx": 1100.0,
-    "cy": 380.0,
-    "maxRadius": 340.0,
-    "minRadius": 68.0,
+    "cx": 500.0,
+    "cy": 500.0,
+    "maxRadius": 380.0,
+    "minRadius": 76.0,
     "totalRings": 5,
     "collapseInterval": 5.0,
 }
 
+# Batas kartu Stage 3 tepat di tengah map 1500x800
 CARD_AREA_BOUNDS = {
-    "minX": 552.0,
-    "maxX": 1648.0,
-    "minY": 228.0,
-    "maxY": 647.0,
+    "minX": 202.0,
+    "maxX": 1298.0,
+    "minY": 238.0,
+    "maxY": 657.0,
 }
 
 ICONS = [
@@ -134,10 +139,11 @@ def is_hidden_after_finish(r: "GameRoom", ent: dict) -> bool:
 
 
 def make_random_ball(ball_id: str) -> dict:
+    w2 = get_world(2)
     return {
         "id": ball_id,
-        "x": random.uniform(360.0, 1480.0),
-        "y": random.uniform(WORLD["trackMin"] + 50.0, WORLD["trackMax"] - 50.0),
+        "x": random.uniform(260.0, 1280.0),
+        "y": random.uniform(w2["trackMin"] + 55.0, w2["trackMax"] - 55.0),
         "vx": random.uniform(-120.0, 120.0),
         "vy": random.uniform(-120.0, 120.0),
         "r": 16.0,
@@ -257,7 +263,7 @@ class GameRoom:
         self.turntable_pillars: List[dict] = []
 
         self.balls: List[dict] = []
-        self.basket = {"x": 1820.0, "y": 380.0, "r": 76.0}
+        self.basket = {"x": 1560.0, "y": 410.0, "r": 76.0}
 
         self.panels: List[dict] = []
         self.target_icon: str = ""
@@ -265,7 +271,7 @@ class GameRoom:
         self.max_card_rounds: int = 5
         self.card_phase: str = "SHUFFLE"
         self.card_timer: float = CARD_PREVIEW_DURATION
-        self.tv_big = {"x": 860.0, "y": 112.0, "w": 480.0, "h": 92.0}
+        self.tv_big = {"x": 510.0, "y": 112.0, "w": 480.0, "h": 92.0}
         self.card_bounds = CARD_AREA_BOUNDS
 
         self.shrink_margin = 0.0
@@ -400,13 +406,15 @@ class GameRoom:
         pair_icons = chosen_icons + chosen_icons
         random.shuffle(pair_icons)
 
+        w3 = get_world(3)
+        center_x = w3["width"] * 0.5
         cols, rows = 4, 3
         pw, ph = 250.0, 125.0
         gap_x, gap_y = 32.0, 22.0
         total_w = cols * pw + (cols - 1) * gap_x
         total_h = rows * ph + (rows - 1) * gap_y
-        start_x = 1100.0 - total_w * 0.5
-        start_y = 228.0
+        start_x = center_x - total_w * 0.5
+        start_y = 238.0
 
         self.card_bounds = {
             "minX": round(start_x, 1),
@@ -467,8 +475,9 @@ class GameRoom:
                 eliminate_entity(self, ent, None)
 
     def spawn_slope_boulder(self) -> None:
-        y_top = WORLD["trackMin"] + 42.0
-        y_bot = WORLD["trackMax"] - 42.0
+        w1 = get_world(1)
+        y_top = w1["trackMin"] + 42.0
+        y_bot = w1["trackMax"] - 42.0
         lane_y = random.uniform(y_top, y_bot)
         spread_vy = random.uniform(-125.0, 125.0)
         speed_x = random.uniform(-255.0, -145.0)
@@ -558,6 +567,7 @@ class GameRoom:
                     p_idx += 1
 
         elif self.mode_index == 2:
+            self.basket = {"x": 1560.0, "y": 410.0, "r": 76.0}
             ball_count = max(4, min(10, total_participants // 2))
             for i in range(ball_count):
                 self.balls.append(make_random_ball(f"ball_{i}"))
@@ -577,19 +587,20 @@ class GameRoom:
         is_observer: bool = False,
         style_key: str | None = None,
     ) -> dict:
+        w = get_world(self.mode_index)
         resolved_key = style_key or build_style_key(name, fallback_id=ent_id)
         style = self.get_or_assign_style(resolved_key, is_admin=is_admin)
-        lane_y = WORLD["trackMin"] + 55.0 + ((idx * 50) % (WORLD["trackMax"] - WORLD["trackMin"] - 110))
-        start_x = float(WORLD["startPos"] + (idx % 4) * 28)
+        lane_y = w["trackMin"] + 55.0 + ((idx * 50) % max(100, w["trackMax"] - w["trackMin"] - 110))
+        start_x = float(w["startPos"] + (idx % 4) * 28)
 
         if self.mode_index == 4:
             ang = (2.0 * math.pi * idx) / max(1, MAX_PARTICIPANTS)
-            rad_spawn = 140.0 + (idx % 3) * 55.0
+            rad_spawn = 120.0 + (idx % 3) * 65.0
             start_x = STAGE4_ARENA["cx"] + math.cos(ang) * rad_spawn
             lane_y = STAGE4_ARENA["cy"] + math.sin(ang) * rad_spawn
         elif self.mode_index == 3:
-            cols_x = [680.0, 960.0, 1240.0, 1520.0]
-            rows_y = [290.0, 435.0, 580.0]
+            cols_x = [340.0, 610.0, 890.0, 1160.0]
+            rows_y = [300.0, 445.0, 590.0]
             start_x = cols_x[idx % len(cols_x)]
             lane_y = rows_y[(idx // len(cols_x)) % len(rows_y)]
 
@@ -612,7 +623,7 @@ class GameRoom:
             "knockVy": 0.0,
             "radius": 20.0,
             "facing": 0.0,
-            "checkpointX": float(WORLD["startPos"]),
+            "checkpointX": float(w["startPos"]),
             "checkpointY": 380.0,
             "checkpointIdx": 0,
             "dashCooldown": 0.0,
@@ -712,10 +723,11 @@ def point_to_segment_dist(px: float, py: float, x1: float, y1: float, x2: float,
 
 
 def respawn_to_checkpoint(r: GameRoom, ent: dict) -> None:
-    cp_x = float(ent.get("checkpointX", WORLD["startPos"]))
+    w1 = get_world(1)
+    cp_x = float(ent.get("checkpointX", w1["startPos"]))
     cp_y = float(ent.get("checkpointY", 380.0)) + random.uniform(-24.0, 24.0)
     ent["x"] = cp_x
-    ent["y"] = max(WORLD["trackMin"] + 40.0, min(WORLD["trackMax"] - 40.0, cp_y))
+    ent["y"] = max(w1["trackMin"] + 40.0, min(w1["trackMax"] - 40.0, cp_y))
     ent["z"] = 0.0
     ent["vz"] = 0.0
     ent["vx"] = 0.0
@@ -905,7 +917,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
     if r.phase != "PLAYING" or bot["eliminated"] or bot["finished"]:
         return
 
-    tx, ty = WORLD["finishPos"] + 30.0, 380.0 + math.sin(time.monotonic() * 2.0 + bot["aiSeed"]) * 90.0
+    w = get_world(r.mode_index)
+    tx, ty = w["finishPos"] + 30.0, 380.0 + math.sin(time.monotonic() * 2.0 + bot["aiSeed"]) * 90.0
 
     if r.mode_index == 1:
         if STAGE1_BRIDGE["xStart"] - 40.0 <= bot["x"] <= STAGE1_BRIDGE["xEnd"] + 40.0:
@@ -951,7 +964,7 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                     nearest = min(avail, key=lambda b: math.hypot(b["x"] - bot["x"], b["y"] - bot["y"]))
                     tx, ty = nearest["x"], nearest["y"]
                 else:
-                    tx, ty = 1100.0, 380.0
+                    tx, ty = w["width"] * 0.5, w["height"] * 0.5
 
     elif r.mode_index == 3:
         if r.card_phase == "SEARCH_5S" and r.target_icon:
@@ -977,8 +990,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
                         ):
                             bot["input"]["punch"] = True
         else:
-            tx = 1100.0 + math.sin(time.monotonic() * 1.5 + bot["aiSeed"]) * 340.0
-            ty = 435.0 + math.cos(time.monotonic() * 1.3 + bot["aiSeed"]) * 120.0
+            tx = w["width"] * 0.5 + math.sin(time.monotonic() * 1.5 + bot["aiSeed"]) * 340.0
+            ty = 445.0 + math.cos(time.monotonic() * 1.3 + bot["aiSeed"]) * 120.0
 
     elif r.mode_index == 4:
         cx, cy = STAGE4_ARENA["cx"], STAGE4_ARENA["cy"]
@@ -1021,6 +1034,8 @@ def update_bot_ai(r: GameRoom, bot: dict, all_entities: List[dict]) -> None:
 def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
     if ent["eliminated"] or ent.get("isObserver") or ent.get("isAdmin"):
         return
+
+    w = get_world(r.mode_index)
 
     if is_hidden_after_finish(r, ent):
         ent["vx"] = 0.0
@@ -1142,7 +1157,7 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
 
     ent["x"] += (ent["vx"] + ent["knockVx"] + turntable_vx) * DT
     ent["y"] += (ent["vy"] + ent["knockVy"] + turntable_vy) * DT
-    ent["x"] = max(40.0, min(WORLD["width"] - 40.0, ent["x"]))
+    ent["x"] = max(40.0, min(w["width"] - 40.0, ent["x"]))
 
     if r.mode_index == 3:
         clamp_to_card_area(ent)
@@ -1251,13 +1266,13 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
             return
 
     if r.mode_index in (1, 2):
-        if (ent["y"] < WORLD["trackMin"] or ent["y"] > WORLD["trackMax"]) and ent["z"] == 0.0:
+        if (ent["y"] < w["trackMin"] or ent["y"] > w["trackMax"]) and ent["z"] == 0.0:
             if r.mode_index == 1:
                 respawn_to_checkpoint(r, ent)
                 return
-            ent["y"] = max(WORLD["trackMin"] + 16.0, min(WORLD["trackMax"] - 16.0, ent["y"]))
+            ent["y"] = max(w["trackMin"] + 16.0, min(w["trackMax"] - 16.0, ent["y"]))
 
-    if r.mode_index == 1 and r.phase == "PLAYING" and ent["x"] >= WORLD["finishPos"] and not ent["finished"]:
+    if r.mode_index == 1 and r.phase == "PLAYING" and ent["x"] >= w["finishPos"] and not ent["finished"]:
         ent["finished"] = True
         ent["vx"] = 0.0
         ent["vy"] = 0.0
@@ -1341,6 +1356,7 @@ async def room_loop(r: GameRoom) -> None:
             r.just_eliminated_ids = []
             human_list = list(r.players.values())
             active_humans = r.get_active_human_players()
+            w = get_world(r.mode_index)
 
             if not r.clients and not r.is_bot_mode:
                 if r.empty_since is None:
@@ -1410,8 +1426,8 @@ async def room_loop(r: GameRoom) -> None:
                             r.boulder_spawn_timer = 0.0
                             r.spawn_slope_boulder()
 
-                        y_min_b = WORLD["trackMin"] + 28.0
-                        y_max_b = WORLD["trackMax"] - 28.0
+                        y_min_b = w["trackMin"] + 28.0
+                        y_max_b = w["trackMax"] - 28.0
                         for bld in r.falling_boulders:
                             bld["x"] += bld["vx"] * DT
                             bld["y"] += bld["vy"] * DT
@@ -1464,18 +1480,18 @@ async def room_loop(r: GameRoom) -> None:
                             if speed_now < 110.0:
                                 b["thrown"] = False
 
-                            if b["x"] < 120.0 + b["r"]:
-                                b["x"] = 120.0 + b["r"]
+                            if b["x"] < 80.0 + b["r"]:
+                                b["x"] = 80.0 + b["r"]
                                 b["vx"] = abs(b["vx"]) * 0.72
-                            elif b["x"] > WORLD["width"] - 120.0 - b["r"]:
-                                b["x"] = WORLD["width"] - 120.0 - b["r"]
+                            elif b["x"] > w["width"] - 80.0 - b["r"]:
+                                b["x"] = w["width"] - 80.0 - b["r"]
                                 b["vx"] = -abs(b["vx"]) * 0.72
 
-                            if b["y"] < WORLD["trackMin"] + b["r"] + 10.0:
-                                b["y"] = WORLD["trackMin"] + b["r"] + 10.0
+                            if b["y"] < w["trackMin"] + b["r"] + 10.0:
+                                b["y"] = w["trackMin"] + b["r"] + 10.0
                                 b["vy"] = abs(b["vy"]) * 0.72
-                            elif b["y"] > WORLD["trackMax"] - b["r"] - 10.0:
-                                b["y"] = WORLD["trackMax"] - b["r"] - 10.0
+                            elif b["y"] > w["trackMax"] - b["r"] - 10.0:
+                                b["y"] = w["trackMax"] - b["r"] - 10.0
                                 b["vy"] = -abs(b["vy"]) * 0.72
 
                             if speed_now >= 120.0 and math.hypot(b["x"] - bk["x"], b["y"] - bk["y"]) <= bk["r"]:
@@ -1637,6 +1653,7 @@ async def room_loop(r: GameRoom) -> None:
                     "loadingSessionKey": r.loading_session_key,
                     "modeIndex": r.mode_index,
                     "modeName": r.mode_name(),
+                    "world": w,
                     "timer": max(0, math.ceil(r.timer)),
                     "roundNumber": r.round_number,
                     "winnerName": r.winner_name,
@@ -1830,7 +1847,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "isObserver": is_admin,
                         "isHost": is_host,
                         "isReconnect": True,
-                        "world": WORLD,
+                        "world": get_world(current_room.mode_index),
                     }
                 )
 
@@ -1914,7 +1931,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "isAdmin": is_admin,
                         "isObserver": is_admin,
                         "isHost": is_host,
-                        "world": WORLD,
+                        "world": get_world(current_room.mode_index),
                     }
                 )
 
@@ -1951,7 +1968,7 @@ async def websocket_endpoint(ws: WebSocket):
                             "isAdmin": new_admin,
                             "isObserver": new_admin,
                             "isHost": current_room.host_id == client_id,
-                            "world": WORLD,
+                            "world": get_world(current_room.mode_index),
                         }
                     )
 
