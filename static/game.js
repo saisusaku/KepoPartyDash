@@ -4098,6 +4098,18 @@ function drawArena() {
       ctx.restore();
     }
 
+    if (!adminLite && activeRings > 1 && Number(s4.nextCollapseIn || 99) <= 1.5) {
+      const blinkAlpha = 0.35 + 0.65 * Math.abs(Math.sin(animClock * 18));
+      ctx.save();
+      ctx.globalAlpha = blinkAlpha;
+      ctx.strokeStyle = '#FF595E';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(s4.cx, s4.cy, stepR * activeRings, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.fillStyle = '#1D2D44';
     ctx.font = '900 13px Segoe UI, sans-serif';
