@@ -1272,21 +1272,10 @@ def update_entity(r: GameRoom, ent: dict, all_entities: List[dict]) -> None:
         dx_c = ent["x"] - STAGE4_ARENA["cx"]
         dy_c = ent["y"] - STAGE4_ARENA["cy"]
         dist_from_center = math.hypot(dx_c, dy_c)
-        # Hanya eliminasi jika berdiri di luar ring yang sudah hilang/menyusut
-        # (jika sedang terpental/knockback, clamp ke pinggir ring aktif agar tidak kedorong keluar)
         if dist_from_center > cur_rad and ent["z"] == 0.0:
-            has_knock = (abs(ent.get("knockVx", 0.0)) > 25.0 or abs(ent.get("knockVy", 0.0)) > 25.0)
-            if has_knock:
-                safe_r = max(10.0, cur_rad - ent.get("radius", 20.0) * 0.5)
-                scale = safe_r / max(0.001, dist_from_center)
-                ent["x"] = STAGE4_ARENA["cx"] + dx_c * scale
-                ent["y"] = STAGE4_ARENA["cy"] + dy_c * scale
-                ent["knockVx"] *= 0.25
-                ent["knockVy"] *= 0.25
-            else:
-                r.emit_fx("splash", ent["x"], ent["y"], "#00BBF9")
-                eliminate_entity(r, ent, None)
-                return
+            r.emit_fx("splash", ent["x"], ent["y"], "#00BBF9")
+            eliminate_entity(r, ent, None)
+            return
 
     if r.mode_index in (1, 2):
         if (ent["y"] < w["trackMin"] or ent["y"] > w["trackMax"]) and ent["z"] == 0.0:
