@@ -98,6 +98,11 @@ let serverState = null;
 let renderEntities = {};
 let renderBalls = [];
 let particles = [];
+let waterSplashes = [];
+let floatingTexts = [];
+let scoreRings = [];
+let prevEliminatedIds = new Set();
+let prevScoredBallIds = new Set();
 let camera = { x: 0, y: 0, zoom: 1.1, shake: 0 };
 let animClock = 0;
 let lastTime = performance.now();
@@ -2009,6 +2014,49 @@ function clampEntityToRound3Bounds(ent, state) {
   ent.ry = Math.max(b.minY + rad, Math.min(b.maxY - rad, ent.ry));
 }
 
+function getStage4ActiveRadius(state) {
+  const s4 = (state && state.stage4Arena) || {
+    cx: 500,
+    cy: 500,
+    maxRadius: 380,
+    totalRings: 5,
+    activeRings: 5
+  };
+  const totalRings = s4.totalRings || 5;
+  const activeRings = Math.max(1, Math.min(totalRings, s4.activeRings || totalRings));
+  return {
+    cx: s4.cx,
+    cy: s4.cy,
+    radius: (s4.maxRadius / totalRings) * activeRings
+  };
+}
+
+function clampEntityToStage4ActiveRing(ent, state) {
+  if (!ent || !state || state.modeIndex !== 4 || ent.eliminated) return;
+  const s4 = getStage4ActiveRadius(state);
+  const rad = ent.radius || 20;
+  const maxDist = Math.max(10, s4.radius - rad * 0.5);
+
+  const dx = ent.x - s4.cx;
+  const dy = ent.y - s4.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxDist && dist > 0.001) {
+    const scale = maxDist / dist;
+    ent.x = s4.cx + dx * scale;
+    ent.y = s4.cy + dy * scale;
+  }
+
+  const rdx = (ent.rx ?? ent.x) - s4.cx;
+  const rdy = (ent.ry ?? ent.y) - s4.cy;
+  const rdist = Math.hypot(rdx, rdy);
+  if (rdist > maxDist && rdist > 0.001) {
+    const rscale = maxDist / rdist;
+    ent.rx = s4.cx + rdx * rscale;
+    ent.ry = s4.cy + rdy * rscale;
+  }
+}
+
+
 function toViewPos(wx, wy) {
   return { vx: wx, vy: wy };
 }
@@ -2630,6 +2678,24 @@ function playTone(type) {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       osc.start(now);
       osc.stop(now + 0.16);
+    } else if (type === 'splash') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(360, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.22);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    } else if (type === 'scored') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.1);
+      osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.2);
+      osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.32);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now);
+      osc.stop(now + 0.42);
     } else if (type === 'finish') {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(440, now);
@@ -3120,11 +3186,88 @@ function triggerHitOrThrownShake(strength = 8) {
 
 const MAX_ACTIVE_PARTICLES = IS_IOS ? 24 : 60;
 
+function spawnWaterSplash(x, y) {
+  if (isStageLoadingActive() || isPrivilegedView()) return;
+  playTone('splash');
+
+  waterSplashes.push({
+    x,
+    y,
+    life: 0.75,
+    maxLife: 0.75,
+    r: 14,
+    maxR: 92
+  });
+
+  const dropCount = IS_IOS ? 8 : 16;
+  for (let i = 0; i < dropCount; i++) {
+    const angle = (Math.PI * 2 * i) / dropCount + (Math.random() - 0.5) * 0.35;
+    const speed = 75 + Math.random() * 145;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 95,
+      size: 4 + Math.random() * 5,
+      color: i % 2 === 0 ? '#E0FBFC' : '#00BBF9',
+      life: 0.45 + Math.random() * 0.25,
+      maxLife: 0.7,
+      gravity: 340
+    });
+  }
+}
+
+function spawnScoredEffect(x, y, text = 'SCORED! +100') {
+  if (isStageLoadingActive() || isPrivilegedView()) return;
+  playTone('scored');
+
+  scoreRings.push({
+    x,
+    y,
+    r: 22,
+    maxR: 130,
+    life: 0.65,
+    maxLife: 0.65,
+    color: '#FFCA3A'
+  });
+
+  floatingTexts.push({
+    x,
+    y: y - 28,
+    text,
+    color: '#FFCA3A',
+    stroke: '#1D2D44',
+    life: 1.05,
+    maxLife: 1.05,
+    vy: -68
+  });
+
+  const burstCount = IS_IOS ? 8 : 18;
+  const colors = ['#FFCA3A', '#00F5D4', '#8AC926', '#FFFFFF'];
+  for (let i = 0; i < burstCount; i++) {
+    const angle = (Math.PI * 2 * i) / burstCount + Math.random() * 0.25;
+    const speed = 110 + Math.random() * 170;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 40,
+      size: 5 + Math.random() * 4,
+      color: colors[i % colors.length],
+      life: 0.55 + Math.random() * 0.2,
+      maxLife: 0.75,
+      gravity: 160
+    });
+  }
+}
+
 function spawnParticles(fx) {
   if (isStageLoadingActive() || isPrivilegedView()) return;
   if (!isRectVisible(fx.x || 0, fx.y || 0, 140, 140)) return;
   if (particles.length >= MAX_ACTIVE_PARTICLES) return;
 
+  if (fx.type === 'splash' || fx.type === 'eliminated') { spawnWaterSplash(fx.x, fx.y); return; }
+  if (fx.type === 'score' || fx.type === 'scored') { spawnScoredEffect(fx.x, fx.y, fx.text || 'SCORED! +100'); return; }
   if (fx.type === 'jump' || fx.type === 'dash' || fx.type === 'punch' || fx.type === 'hit' || fx.type === 'finish') {
     playTone(fx.type);
   }
@@ -3221,6 +3364,28 @@ function handleState(state) {
   renderPodium(state);
   syncBallsState(state.balls);
 
+  for (const ent of state.entities || []) {
+    if (ent.eliminated && !prevEliminatedIds.has(ent.id)) {
+      spawnWaterSplash(ent.x, ent.y);
+      prevEliminatedIds.add(ent.id);
+    } else if (!ent.eliminated && prevEliminatedIds.has(ent.id)) {
+      prevEliminatedIds.delete(ent.id);
+    }
+  }
+
+  if (state.modeIndex === 2 && Array.isArray(state.balls)) {
+    const bk = state.basket;
+    for (const b of state.balls) {
+      const bKey = b.id || `${Math.round(b.x)}_${Math.round(b.y)}`;
+      if (b.scored && !prevScoredBallIds.has(bKey)) {
+        prevScoredBallIds.add(bKey);
+        spawnScoredEffect(bk ? bk.x : b.x, bk ? bk.y : b.y, 'SCORED! +100');
+      } else if (!b.scored && prevScoredBallIds.has(bKey)) {
+        prevScoredBallIds.delete(bKey);
+      }
+    }
+  }
+
   if (!isPrivilegedView() && state.fx && state.fx.length > 0 && !isStageLoadingActive()) {
     const meEntity = state.entities.find(e => isPlayerMe(e));
     for (const item of state.fx) {
@@ -3303,6 +3468,7 @@ function handleState(state) {
       re.colorSlot = syncedSlot;
       Object.assign(re, ent);
       clampEntityToRound3Bounds(re, state);
+      clampEntityToStage4ActiveRing(re, state);
     }
 
     if (isPlayerMe(ent)) {
@@ -4114,6 +4280,7 @@ function drawCharacter(ent, dt) {
   }
 
   clampEntityToRound3Bounds(ent, serverState);
+  clampEntityToStage4ActiveRing(ent, serverState);
 
   if (ent.punchProgress > 0) {
     ent.punchProgress = Math.max(0, ent.punchProgress - dt * 3.4);
@@ -4304,6 +4471,7 @@ function updateAndDrawParticles(dt) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.vx *= 0.92;
+    if (p.gravity) p.vy += p.gravity * dt;
     p.vy *= 0.92;
     p.life -= dt;
     if (p.life <= 0) {
@@ -4322,6 +4490,77 @@ function updateAndDrawParticles(dt) {
       ctx.arc(pos.vx, pos.vy, p.size, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+  for (let i = waterSplashes.length - 1; i >= 0; i--) {
+    const ws = waterSplashes[i];
+    ws.life -= dt;
+    if (ws.life <= 0) {
+      waterSplashes.splice(i, 1);
+      continue;
+    }
+    const prog = 1 - ws.life / ws.maxLife;
+    const rad = ws.r + (ws.maxR - ws.r) * prog;
+    const pos = toViewPos(ws.x, ws.y);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - prog);
+    ctx.strokeStyle = '#E0FBFC';
+    ctx.lineWidth = 4 * (1 - prog * 0.5);
+    ctx.beginPath();
+    ctx.ellipse(pos.vx, pos.vy, rad, rad * 0.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#00BBF9';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(pos.vx, pos.vy, rad * 0.65, rad * 0.36, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (let i = scoreRings.length - 1; i >= 0; i--) {
+    const sr = scoreRings[i];
+    sr.life -= dt;
+    if (sr.life <= 0) {
+      scoreRings.splice(i, 1);
+      continue;
+    }
+    const prog = 1 - sr.life / sr.maxLife;
+    const rad = sr.r + (sr.maxR - sr.r) * prog;
+    const pos = toViewPos(sr.x, sr.y);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - prog);
+    ctx.strokeStyle = sr.color;
+    ctx.lineWidth = 6 * (1 - prog * 0.6);
+    ctx.beginPath();
+    ctx.arc(pos.vx, pos.vy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const ft = floatingTexts[i];
+    ft.life -= dt;
+    if (ft.life <= 0) {
+      floatingTexts.splice(i, 1);
+      continue;
+    }
+    ft.y += ft.vy * dt;
+    ft.vy *= 0.94;
+    const prog = 1 - ft.life / ft.maxLife;
+    const pop = prog < 0.18 ? 0.6 + (prog / 0.18) * 0.65 : 1.0;
+    const pos = toViewPos(ft.x, ft.y);
+    ctx.save();
+    ctx.globalAlpha = prog > 0.65 ? Math.max(0, (1 - prog) / 0.35) : 1;
+    ctx.translate(pos.vx, pos.vy);
+    ctx.scale(pop, pop);
+    ctx.font = '900 28px Segoe UI, Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = ft.stroke;
+    ctx.strokeText(ft.text, 0, 0);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, 0, 0);
+    ctx.restore();
   }
   ctx.globalAlpha = 1;
   ctx.restore();
